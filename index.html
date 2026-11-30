@@ -12596,9 +12596,12 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                         ['+5%', proj(0.05)], ['+10%', proj(0.10)], ['+20%', proj(0.20)],
                                         ['Mis TP', tpTotal, tpOps + ' de ' + allOps.length + ' op.'],
                                         ['Hasta ATH', athTotal, athOps + ' de ' + allOps.length + ' op.']
-                                    ].map(r => React.createElement('div', { key: r[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '0.2rem 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.85rem' } },
-                                        React.createElement('span', { style: { color: '#A8B2C1' } }, r[0], r[2] && React.createElement('span', { style: { color: '#6b7280', fontSize: '0.68rem', marginLeft: '0.4rem' } }, r[2])),
-                                        React.createElement('span', { style: { color: G, fontWeight: 600 } }, '+' + fmt(r[1]))
+                                    ].map(r => React.createElement('div', { key: r[0], style: { padding: '0.2rem 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.85rem' } },
+                                        React.createElement('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
+                                            React.createElement('span', { style: { color: '#A8B2C1' } }, r[0], r[2] && React.createElement('span', { style: { color: '#6b7280', fontSize: '0.68rem', marginLeft: '0.4rem' } }, r[2])),
+                                            React.createElement('span', { style: { color: G, fontWeight: 600 } }, '+' + fmt(r[1]))),
+                                        r[2] && r[1] > 0 && capitalInvertido > 0 && React.createElement('div', { style: { color: '#6b7280', fontSize: '0.68rem', textAlign: 'right' } },
+                                            'Patrimonio proyectado ' + fmt(liq + capitalInvertido + r[1]) + ' · ' + ((capitalInvertido + r[1]) / capitalInvertido).toFixed(2) + 'x')
                                     )),
                                     React.createElement('div', { style: { ...styles.metricSubtext, fontSize: '0.68rem', marginTop: '0.4rem' } }, 'Futuros + spot · detalle de TPs en Análisis Visual')
                                 )
