@@ -793,6 +793,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             const [showRealized, setShowRealized] = useState(false);
             const [withdrawalsInput, setWithdrawalsInput] = useState('');
             const [adjustInput, setAdjustInput] = useState('');
+            // El capital del usuario manda sobre cualquier valor por defecto (las cargas iniciales corren con `user` aún vacío y dejaban 98.500)
+            useEffect(() => {
+                const cap = user && parseFloat(user.total_capital);
+                if (cap && Math.abs(portfolioBase.totalCapital - cap) > 0.001) {
+                    setPortfolio(prev => ({ ...prev, totalCapital: cap, availableLiquidity: prev.availableLiquidity + (cap - prev.totalCapital) }));
+                }
+            }, [user && user.total_capital, portfolioBase.totalCapital]);
             const portfolio = React.useMemo(() => ({
                 ...portfolioBase,
                 availableLiquidity: portfolioBase.availableLiquidity + realized.total - ((user && user.withdrawals) || 0) + ((user && user.capital_adjustment) || 0)
@@ -15815,8 +15822,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             }
         }
 
+        var _panelDirty = false;
         function renderPanel() {
             var p = $('chart-panel'); if (!p) return;
+            // Si se está escribiendo en la calculadora / TP, no reconstruir el panel (movía el cursor); se refresca al salir del campo
+            var ae = document.activeElement;
+            if (ae && ae.tagName === 'INPUT' && p.contains(ae)) { _panelDirty = true; return; }
+            _panelDirty = false;
             var h = '', px = livePx();
             var op = (_sel && _sel.crypto === _currentSymbol) ? _sel : null;
             if (op) {
@@ -16022,6 +16034,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             }
             out.innerHTML = h;
         }
+        (function() { var pp = document.getElementById('chart-panel'); if (pp) pp.addEventListener('focusout', function() { setTimeout(function() { if (_panelDirty) renderPanel(); }, 0); }); })();
         window._chartCalc = function(id) { var el = $(id); _calcVals[id] = el ? el.value : ''; runCalc(); };
         window._chartProj = function(v) { if (_projLine && _proj === v) _projLine = false; else { _proj = v; _projLine = true; } drawLines(); renderPanel(); };
         window._chartMyTP = function(i, k) { var el = $('mytp-' + k + '-' + i); _myTP[i][k] = el ? el.value : ''; drawLines(); runMyTP(); runCalc(); };
