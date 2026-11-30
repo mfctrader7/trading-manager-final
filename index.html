@@ -14919,7 +14919,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _emaOn = { 12: false, 25: false, 200: false };
         var _emaCols = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };   // mismos colores que analisis.html
         var _calcVals = {}; var _calcFocus = null;
-        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = []; var _grid = true; var _crossMode = 'both'; var _fibo = false; var _fiboGrade = 'Mayor'; var _fiboRetr = false; var _fiboZZ = true; var _fiboRes = null;   // VPRF mensual / anual
+        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = []; var _crossLow = 'none'; var _lowList = []; var _grid = true; var _crossMode = 'both'; var _fibo = false; var _fiboGrade = 'Mayor'; var _fiboRetr = false; var _fiboZZ = true; var _fiboRes = null;   // VPRF mensual / anual
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
@@ -15020,7 +15020,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             });
         }
 
-        function indCount() { return (_fibo ? 1 : 0) + (_emaCross ? 1 : 0) + (_emaOn[12] ? 1 : 0) + (_emaOn[25] ? 1 : 0) + (_emaOn[200] ? 1 : 0) + (_vpOn.m ? 1 : 0) + (_vpOn.a ? 1 : 0); }
+        function indCount() { return (_crossLow !== 'none' ? 1 : 0) + (_fibo ? 1 : 0) + (_emaCross ? 1 : 0) + (_emaOn[12] ? 1 : 0) + (_emaOn[25] ? 1 : 0) + (_emaOn[200] ? 1 : 0) + (_vpOn.m ? 1 : 0) + (_vpOn.a ? 1 : 0); }
         function buildEmaBtns() { buildIndMenu(); }
         function buildVpBtns() { buildIndMenu(); }
         function buildIndMenu() {
@@ -15031,6 +15031,9 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             var h = '<div class="ih">Medias</div>';
             [12, 25, 200].forEach(function(k) { h += '<label class="ir"><input type="checkbox" data-ema="' + k + '"' + (_emaOn[k] ? ' checked' : '') + '><span class="dot" style="background:' + _emaCols[k] + '"></span>EMA ' + k + '</label>'; });
             h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-cross' + (_emaCross ? ' checked' : '') + '>Mostrar cruces EMA 12 / 25<select data-crossm style="margin-left:auto;"' + (_emaCross ? '' : ' disabled') + '><option value="both"' + (_crossMode === 'both' ? ' selected' : '') + '>líneas y círculos</option><option value="circles"' + (_crossMode === 'circles' ? ' selected' : '') + '>solo círculos</option></select></label>';
+            var lowOpts = ['1d', '12h', '8h', '4h', '1h'].filter(function(t) { return STEP[t] < (STEP[_currentInterval] || 0); });
+            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;">Cruces de un TF menor (círculo pequeño)<select data-crosslow style="margin-left:auto;"' + (lowOpts.length ? '' : ' disabled') + '><option value="none">ninguno</option>' +
+                lowOpts.map(function(t) { return '<option value="' + t + '"' + (_crossLow === t ? ' selected' : '') + '>' + t.toUpperCase() + '</option>'; }).join('') + '</select></label>';
             h += '<div class="ih">Volumen</div>';
             [['m', [0, 1, 3, 6]], ['a', [0, 1, 3, 6, 12]]].forEach(function(r) {
                 var k = r[0], cfg = VP_CFG[k];
@@ -15052,6 +15055,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             menu.querySelectorAll('input[data-fibor]').forEach(function(el) { el.onchange = function() { _fiboRetr = el.checked; renderChart(); }; });
             menu.querySelectorAll('input[data-fibozz]').forEach(function(el) { el.onchange = function() { _fiboZZ = el.checked; renderChart(); }; });
             menu.querySelectorAll('input[data-ema]').forEach(function(el) { el.onchange = function() { _emaOn[+el.dataset.ema] = el.checked; buildIndMenu(); renderChart(); }; });
+            menu.querySelectorAll('select[data-crosslow]').forEach(function(el) { el.onchange = function() { _crossLow = el.value; renderChart(); }; });
             menu.querySelectorAll('select[data-crossm]').forEach(function(el) { el.onchange = function() { _crossMode = el.value; renderChart(); }; });
             menu.querySelectorAll('input[data-cross]').forEach(function(el) { el.onchange = function() { _emaCross = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('input[data-vp]').forEach(function(el) { el.onchange = function() { _vpOn[el.dataset.vp] = el.checked; buildIndMenu(); renderChart(); }; });
@@ -15262,6 +15266,40 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             } };
             var view = { zOrder: function() { return 'normal'; }, renderer: function() { return renderer; } };
             return { attached: function(p) { ch = p.chart; sr = p.series; }, detached: function() {}, paneViews: function() { return [view]; }, updateAllViews: function() {} };
+        }
+
+        function makeLowCrossPrimitive(list) {
+            var ch = null, sr = null;
+            var renderer = { draw: function(target) {
+                if (!ch || !sr || !_lastCandles.length) return;
+                target.useMediaCoordinateSpace(function(scope) {
+                    var ctx = scope.context, ts = ch.timeScale(), nL = _lastCandles.length - 1, t0 = _lastCandles[0].time, step = STEP[_currentInterval] || 86400;
+                    var xa = ts.logicalToCoordinate(nL), xb = ts.logicalToCoordinate(Math.max(0, nL - 100));
+                    if (xa == null || xb == null || nL < 2) return;
+                    var sp = (xa - xb) / Math.max(1, Math.min(100, nL)), W = scope.mediaSize.width;
+                    list.forEach(function(c) {
+                        var x = xa - (nL - (c.time - t0) / step) * sp; if (x < -10 || x > W + 10) return;
+                        var y = sr.priceToCoordinate(c.price); if (y == null) return;
+                        var col = c.bull ? '#00c9a7' : '#ff4d6a';
+                        ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.stroke();
+                        ctx.globalAlpha = 0.25; ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1;
+                    });
+                });
+            } };
+            var view = { zOrder: function() { return 'top'; }, renderer: function() { return renderer; } };
+            return { attached: function(p) { ch = p.chart; sr = p.series; }, detached: function() {}, paneViews: function() { return [view]; }, updateAllViews: function() {} };
+        }
+        async function attachLowCrosses(seriesRef) {
+            _lowList = [];
+            if (_crossLow === 'none' || !(STEP[_crossLow] < STEP[_currentInterval])) { renderPanel(); return; }
+            try {
+                var need = Math.min(3000, Math.ceil(_lastCandles.length * STEP[_currentInterval] / STEP[_crossLow]));
+                var rl = await loadCandles(_currentSymbol, _crossLow, 0, need);
+                if (!rl || _series !== seriesRef) return;
+                _lowList = calcCrosses(rl.candles).map(function(c) { return { time: rl.candles[c.i].time, bull: c.bull, price: c.price, bars: rl.candles.length - 1 - c.i }; });
+                seriesRef.attachPrimitive(makeLowCrossPrimitive(_lowList));
+            } catch (e) { console.warn('cruces TF menor', e); }
+            renderPanel();
         }
 
         function makeVPPrimitive(vp) {
@@ -15573,6 +15611,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 _chart.timeScale().fitContent();
                 if (_vpOn.m || _vpOn.a || _fibo) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(150 / Math.max(0.3, sp0)) + 6) }); } }
                 attachVPs(_series);
+                attachLowCrosses(_series);
                 _ro = new ResizeObserver(function() {
                     if (_chart) _chart.applyOptions({ width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80 });
                 });
@@ -15780,6 +15819,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     h += kv('<span style="color:' + _emaCols[e[0]] + '">EMA ' + e[0] + '</span>', fmtP(e[1]) + ' · ' + (dd >= 0 ? '▲ ' : '▼ ') + fmtPct(Math.abs(dd)) + (dd >= 0 ? ' sobre el precio' : ' bajo el precio') + (e[0] === 200 && i.bars < 200 ? ' *' : ''));
                 });
                 h += kv('EMA 12 / 25', i.e12 > i.e25 ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>');
+                if (_crossLow !== 'none' && _lowList.length) { var ll = _lowList[_lowList.length - 1]; h += kv('Último cruce ' + _crossLow.toUpperCase(), (ll.bull ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>') + ' · hace ' + ll.bars + ' velas'); }
                 if (_emaCross && _crossList.length) { var lc = _crossList[_crossList.length - 1]; h += kv('Último cruce (' + _currentInterval.toUpperCase() + ')', (lc.bull ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>') + ' · hace ' + (_lastCandles.length - 1 - lc.i) + ' velas'); }
                 if (i.bars < 200) h += '<div class="ps">* Menos de 200 velas diarias</div>';
             } else h += '<div class="ps">Cargando…</div>';
