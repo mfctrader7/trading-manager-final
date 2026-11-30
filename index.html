@@ -8679,7 +8679,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 // Register setCurrentView so the overlay close button can call it
                 window._reactSetView = setCurrentView;
                 // Datos para el panel del gráfico (solo lectura; el overlay vive fuera de React)
-                window._chartOps = { futuros: operations, spot: spotOperations, prices: livePrices, db: supabaseClient };
+                window._chartOps = { futuros: operations, spot: spotOperations, prices: livePrices, assets: assets, db: supabaseClient };
                 // Open the chart overlay (outside React)
                 if (typeof window.openChart === 'function') {
                     window.openChart(allSymbols, chartSymbol, chartInterval);
@@ -14911,7 +14911,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _selData = null;        // {entries, tps}
         var _proj = 0.10;
         var _emaOn = { 12: false, 25: false, 200: false };
-        var _emaCols = { 12: '#F4D896', 25: '#7C9DD4', 200: '#E89BA5' };
+        var _emaCols = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };   // mismos colores que analisis.html
+        var _calcVals = {}; var _calcFocus = null;
         var _info = null;           // datos del activo (1D)
         var _lastCandles = [];
         var _intervals = [
@@ -14971,7 +14972,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 b.onclick = function() { _currentInterval = iv.value; updateIntervalBtns(); renderChart(); };
                 c.appendChild(b);
             });
-            $('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
+            $('chart-source-label').textContent = 'Velas: ' + _currentSymbol;
         }
 
         function buildTabs() {
@@ -15035,6 +15036,57 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             var c = $('chart-container'); if (c) c.innerHTML = '';
         }
 
+
+        // ---- Carga de velas: BingX (proxy propio) con respaldo Binance, historia larga y caché en el navegador ----
+        var STEP = {'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'1M':2592000};
+        var TARGET = {'1m':500,'5m':500,'15m':500,'30m':1000,'1h':1500,'2h':1500,'4h':2000,'8h':2000,'12h':2000,'1d':3000,'3d':1000,'1w':1000,'1M':200};
+        function idb() { return new Promise(function(res) { try { var r = indexedDB.open('tm_chart', 1); r.onupgradeneeded = function() { r.result.createObjectStore('c'); }; r.onsuccess = function() { res(r.result); }; r.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
+        async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
+        async function cachePut(k, v) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').put(v, k); } catch (e) {} }
+        async function fetchBingx(sym, iv, fromMs) {
+            try {
+                var r = await fetch('/api/bingx-public?path=/openApi/swap/v3/quote/klines&symbol=' + sym + '-USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs);
+                if (!r.ok) return null;
+                var d = await r.json();
+                if (!d || !Array.isArray(d.data) || !d.data.length) return null;
+                return d.data.map(function(k) { return { time: Math.floor(k.time / 1000), open: parseFloat(k.open), high: parseFloat(k.high), low: parseFloat(k.low), close: parseFloat(k.close), volume: parseFloat(k.volume) }; })
+                    .filter(function(c) { return isFinite(c.open) && isFinite(c.close); }).sort(function(a, b) { return a.time - b.time; });
+            } catch (e) { return null; }
+        }
+        async function fetchBinanceR(sym, iv, fromMs) {
+            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs);
+            if (!Array.isArray(d) || !d.length) return null;
+            return d.map(function(x) { return { time: Math.floor(x[0] / 1000), open: parseFloat(x[1]), high: parseFloat(x[2]), low: parseFloat(x[3]), close: parseFloat(x[4]), volume: parseFloat(x[5]) }; });
+        }
+        async function loadCandles(sym, iv) {
+            var step = STEP[iv] || 86400, want = TARGET[iv] || 500, nowS = Math.floor(Date.now() / 1000);
+            var startS = nowS - want * step, key = sym + '|' + iv, base = [], src = '';
+            var cached = await cacheGet(key);
+            if (cached && cached.c && cached.c.length) { base = cached.c; src = cached.src; startS = Math.max(startS, base[base.length - 1].time - 3 * step); }
+            var order = src ? [src] : ['bingx', 'binance'], got = [], used = src;
+            for (var f = 0; f < order.length && !got.length; f++) {
+                var from = startS * 1000, guard = 0;
+                while (guard++ < 8) {
+                    var b = await (order[f] === 'bingx' ? fetchBingx : fetchBinanceR)(sym, iv, from);
+                    if (!b || !b.length) break;
+                    got = got.concat(b);
+                    var lastT = b[b.length - 1].time;
+                    if (b.length < 1000 || lastT >= nowS - step) break;
+                    var nf = (lastT + step) * 1000;
+                    if (nf <= from) break;
+                    from = nf;
+                }
+                if (got.length) used = order[f];
+            }
+            var map = {};
+            base.forEach(function(c) { map[c.time] = c; });
+            got.forEach(function(c) { map[c.time] = c; });
+            var all = Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) { return a.time - b.time; });
+            if (!all.length) return null;
+            if (got.length) cachePut(key, { c: all, src: used, upd: Date.now() });
+            return { candles: all, src: used || src };
+        }
+
         async function getJSON(paths) {
             var bases = ['https://api.binance.com', 'https://api1.binance.com'];
             for (var i = 0; i < bases.length; i++) {
@@ -15052,13 +15104,18 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
 
         async function loadInfo(sym) {
             _info = null;
-            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=1d&limit=1000');
-            if (!Array.isArray(d) || d.length < 30 || sym !== _currentSymbol) return;
-            var cl = d.map(function(x) { return parseFloat(x[4]); });
-            var hi = d.slice(-365).map(function(x) { return parseFloat(x[2]); }), lo = d.slice(-365).map(function(x) { return parseFloat(x[3]); });
-            var e12 = ema(cl, 12), e25 = ema(cl, 25), e200 = ema(cl, 200), n = cl.length - 1;
-            _info = { last: cl[n], chg24: (cl[n] / cl[n - 1] - 1) * 100, hi: Math.max.apply(null, hi), lo: Math.min.apply(null, lo),
-                e12: e12[n], e25: e25[n], e200: e200[n], bars: cl.length };
+            var res = await loadCandles(sym, '1d');
+            if (!res || res.candles.length < 30 || sym !== _currentSymbol) return;
+            var d = res.candles, n = d.length - 1, cl = d.map(function(x) { return x.close; });
+            var last365 = d.slice(-365);
+            var hi = Math.max.apply(null, last365.map(function(x) { return x.high; })), lo = Math.min.apply(null, last365.map(function(x) { return x.low; }));
+            var e12 = ema(cl, 12), e25 = ema(cl, 25), e200 = ema(cl, 200);
+            var candleATH = Math.max.apply(null, d.map(function(x) { return x.high; }));
+            var asset = null;
+            if (_ctx && _ctx.assets) { for (var a = 0; a < _ctx.assets.length; a++) { if (String(_ctx.assets[a].symbol || '').toUpperCase() === sym.toUpperCase()) { asset = _ctx.assets[a]; break; } } }
+            var storedATH = asset && asset.ath ? parseFloat(asset.ath) : 0;
+            _info = { last: cl[n], chg24: (cl[n] / cl[n - 1] - 1) * 100, hi: hi, lo: lo, e12: e12[n], e25: e25[n], e200: e200[n], bars: cl.length,
+                      ath: Math.max(storedATH || 0, candleATH), athSrc: storedATH && storedATH >= candleATH ? 'guardado' : 'velas', first: d[0].time, src: res.src };
             renderPanel();
         }
 
@@ -15067,7 +15124,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             if (!container) return;
             destroyChart();
             container.innerHTML = '<div style="color:#A8B2C1;text-align:center;padding:3rem;font-size:1rem;">Cargando grafico...</div>';
-            $('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
+            $('chart-source-label').textContent = 'Velas: ' + _currentSymbol;
             renderPanel();
             loadInfo(_currentSymbol);
             try {
@@ -15078,12 +15135,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                         s.onload = res; s.onerror = rej; document.head.appendChild(s);
                     });
                 }
-                var data = await getJSON('/api/v3/klines?symbol=' + _currentSymbol + 'USDT&interval=' + _currentInterval + '&limit=500');
-                if (!data || !Array.isArray(data) || data.length === 0) {
+                var res = await loadCandles(_currentSymbol, _currentInterval);
+                if (!res || !res.candles.length) {
                     container.innerHTML = '<div style="color:#F4A9A8;text-align:center;padding:3rem;">No se encontraron datos para ' + _currentSymbol + '</div>';
                     return;
                 }
-                var candles = data.map(function(d) { return { time: Math.floor(d[0]/1000), open: parseFloat(d[1]), high: parseFloat(d[2]), low: parseFloat(d[3]), close: parseFloat(d[4]) }; });
+                var candles = res.candles;
+                $('chart-source-label').textContent = (res.src === 'bingx' ? 'BingX: ' + _currentSymbol + '-USDT' : 'Binance: ' + _currentSymbol + 'USDT') + ' · ' + candles.length + ' velas';
                 _lastCandles = candles;
                 container.innerHTML = '';
                 _chart = LightweightCharts.createChart(container, {
@@ -15204,6 +15262,28 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 h += '<div style="margin-bottom:0.5rem;">' + [0.05, 0.1, 0.2].map(function(v) { return '<button class="cb' + (v === pct ? ' on' : '') + '" onclick="window._chartProj(' + v + ')" style="margin-right:0.3rem;">+' + Math.round(v * 100) + '%</button>'; }).join('') + '</div>';
                 h += kv('Precio objetivo', fmtP((op.pepp || 0) * (c.short ? 1 - pct : 1 + pct))) + kv('Ganancia', fmtU(gain), 'pos');
                 h += '</div>';
+                // Proyección con los TP configurados (solo los pendientes)
+                var tps = ((_selData && _selData.tps) || []).filter(function(t) { return !t.executed && parseFloat(t.price) > 0; }).sort(function(a, b) { return a.level - b.level; });
+                h += '<div class="sec"><div class="sh">Proyección con tus TP</div>';
+                if (!tps.length) h += '<div class="ps">Sin TP definidos en esta operación</div>';
+                else {
+                    var totP = 0;
+                    h += '<table><tr><th>TP</th><th>Precio</th><th>Falta</th><th>Ganancia</th></tr>';
+                    tps.forEach(function(t) {
+                        var tp = parseFloat(t.price), frac = (parseFloat(t.percentage) || 0) / 100, g = (tp - op.pepp) * units * frac * dir; totP += g;
+                        var falta = px ? (tp / px - 1) * 100 : null;
+                        h += '<tr><td>' + (t.level || '') + ' (' + Math.round(frac * 100) + '%)</td><td>' + fmtP(tp) + '</td><td>' + (falta == null ? '—' : fmtPct(falta, true)) + '</td><td class="' + (g >= 0 ? 'pos' : 'neg') + '">' + fmtU(g, true) + '</td></tr>';
+                    });
+                    h += '</table>' + kv('Total si se cumplen todos', fmtU(totP, true), totP >= 0 ? 'pos' : 'neg');
+                }
+                h += '</div>';
+                // Calculadora de DCA / margen
+                h += '<div class="sec"><div class="sh">Calculadora ' + (c.isSpot ? 'de compra' : 'de entrada / margen') + '</div>';
+                var cin = function(id, lbl, ph) { return '<div class="kv"><span>' + lbl + '</span><input id="' + id + '" type="number" step="any" placeholder="' + ph + '" value="' + (_calcVals[id] != null ? _calcVals[id] : '') + '" oninput="window._chartCalc(\'' + id + '\')" style="width:120px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;"></div>'; };
+                h += cin('calc-px', 'Precio de entrada', px ? fmtP(px) : '');
+                h += cin('calc-m', c.isSpot ? 'Monto a comprar ($)' : 'Margen nuevo ($)', '0');
+                if (!c.isSpot) h += cin('calc-esc', 'Margen extra / escudo ($)', '0');
+                h += '<div id="calc-out" style="margin-top:0.5rem;"></div></div>';
                 var ent = (_selData && _selData.entries) || [];
                 if (ent.length) {
                     h += '<div class="sec"><div class="sh">Entradas (' + ent.length + ')</div><table><tr><th>#</th><th>Fecha</th><th>Precio</th><th>Margen</th></tr>';
@@ -15219,14 +15299,47 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 var i = _info, pos = function(a, b) { return a > b ? '<span class="pos">por encima</span>' : '<span class="neg">por debajo</span>'; };
                 h += kv('Cambio 24 h', fmtPct(i.chg24, true), i.chg24 >= 0 ? 'pos' : 'neg');
                 h += kv('Máx. 52 sem.', fmtP(i.hi)) + kv('Mín. 52 sem.', fmtP(i.lo));
-                h += kv('Desde el máximo', fmtPct((i.last / i.hi - 1) * 100, true), 'neg');
+                h += kv('ATH' + (i.athSrc === 'guardado' ? ' (activos)' : ' (velas)'), fmtP(i.ath)) + kv('Desde el ATH', fmtPct((i.last / i.ath - 1) * 100, true), 'neg');
+                h += kv('Velas ' + (i.src === 'bingx' ? 'BingX' : 'Binance') + ' desde', fmtD(i.first * 1000));
                 h += kv('EMA 200', fmtP(i.e200) + (i.bars < 200 ? ' *' : '')) + kv('Precio vs EMA 200', pos(i.last, i.e200));
                 h += kv('EMA 12 / 25', i.e12 > i.e25 ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>');
                 if (i.bars < 200) h += '<div class="ps">* Menos de 200 velas diarias</div>';
             } else h += '<div class="ps">Cargando…</div>';
             h += '</div>';
+            var st = p.scrollTop, fo = document.activeElement && document.activeElement.id && document.activeElement.id.indexOf('calc-') === 0 ? document.activeElement.id : null;
             p.innerHTML = h;
+            p.scrollTop = st;
+            if (fo) { var el = document.getElementById(fo); if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} } }
+            runCalc();
         }
+        function runCalc() {
+            var out = $('calc-out'); if (!out || !_sel || _sel.crypto !== _currentSymbol) return;
+            var op = _sel, c = calcOp(op), units = op.totalUnits || 0, px = livePx();
+            var num = function(id) { var v = parseFloat(_calcVals[id]); return isFinite(v) ? v : 0; };
+            var price = num('calc-px') || px || 0, m = num('calc-m'), esc = num('calc-esc');
+            if (!price || (!m && !esc)) { out.innerHTML = '<div class="ps">Escribe un monto para ver el efecto</div>'; return; }
+            var h = '';
+            if (c.isSpot) {
+                var au = m / price, nu = units + au, np = nu > 0 ? ((op.pepp * units) + m) / nu : 0;
+                h += kv('Nuevo PEPP', fmtP(np), np < op.pepp ? 'pos' : '') + kv('Cambio de PEPP', fmtPct((np / op.pepp - 1) * 100, true), np < op.pepp ? 'pos' : 'warn');
+                h += kv('Unidades', nu.toLocaleString('es-ES', { maximumFractionDigits: 4 })) + kv('Total invertido', fmtU(c.own + c.add + m));
+                if (px) h += kv('Ganancia al precio actual', fmtU((px - np) * nu, true), px >= np ? 'pos' : 'neg');
+            } else {
+                var notional = m * (op.leverage || 1), au2 = notional / price, nu2 = units + au2;
+                var np2 = nu2 > 0 ? ((op.pepp * units) + price * au2) / nu2 : op.pepp;
+                var tot2 = c.totalExec + notional, cap2 = c.capAct + m + esc, lev2 = cap2 > 0 ? tot2 / cap2 : 0;
+                var liq2 = lev2 > 1 ? (c.short ? np2 * (1 + 1 / lev2) : np2 * (1 - 1 / lev2)) : null;
+                h += kv('Nuevo PEPP', fmtP(np2), np2 !== op.pepp ? 'pos' : '') + kv('Cambio de PEPP', fmtPct((np2 / op.pepp - 1) * 100, true));
+                h += kv('Posición total', fmtU(tot2)) + kv('Apalancamiento efectivo', lev2.toFixed(2) + 'x');
+                h += kv('Nueva liquidación', liq2 ? fmtP(liq2) : 'sin liquidación (≤ 1x)', 'neg');
+                if (liq2 && px) h += kv('Distancia a liquidación', fmtPct((liq2 / px - 1) * 100, true), 'warn');
+                h += kv('Antes', c.liq ? fmtP(c.liq) : '—');
+                h += kv('Usa de tu liquidez', fmtU(m + esc));
+                if (px) h += kv('P&L al precio actual', fmtU((px - np2) * nu2 * (c.short ? -1 : 1), true), ((px - np2) * (c.short ? -1 : 1)) >= 0 ? 'pos' : 'neg');
+            }
+            out.innerHTML = h;
+        }
+        window._chartCalc = function(id) { var el = $(id); _calcVals[id] = el ? el.value : ''; runCalc(); };
         window._chartProj = function(v) { _proj = v; renderPanel(); };
     })();
     </script>
