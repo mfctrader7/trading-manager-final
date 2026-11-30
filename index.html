@@ -14867,6 +14867,11 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         #chart-overlay .cb{background:rgba(168,178,193,0.05);border:1px solid rgba(168,178,193,0.15);color:#A8B2C1;border-radius:6px;padding:0.3rem 0.7rem;cursor:pointer;font-size:0.82rem;}
         #chart-overlay .cb.on{background:rgba(124,157,212,0.25);border-color:rgba(124,157,212,0.5);color:#7C9DD4;font-weight:700;}
         #chart-overlay .cb.tab{padding:0.3rem 0.9rem;font-weight:600;}
+        #chart-ind-menu{position:absolute;top:calc(100% + 8px);left:0;min-width:330px;background:#252836;border:1px solid #3a3f52;border-radius:10px;padding:0.4rem 1rem 0.8rem;z-index:1000;box-shadow:0 12px 32px rgba(0,0,0,0.45);}
+        #chart-ind-menu .ih{color:#A8B2C1;font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;margin:0.8rem 0 0.35rem;}
+        #chart-ind-menu label.ir{display:flex;align-items:center;gap:0.55rem;padding:0.28rem 0;color:#E8ECEF;font-size:0.86rem;cursor:pointer;}
+        #chart-ind-menu .dot{width:10px;height:10px;border-radius:50%;display:inline-block;}
+        #chart-ind-menu select{margin-left:auto;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.15rem 0.35rem;font-size:0.8rem;}
         #chart-body{flex:1;display:flex;min-height:0;}
         #chart-container{flex:2;min-width:0;}
         #chart-panel{flex:1;min-width:300px;max-width:520px;overflow-y:auto;background:#212433;border-left:1px solid #3a3f52;padding:1rem 1.1rem;color:#E8ECEF;font-size:0.85rem;}
@@ -14892,8 +14897,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             <div id="chart-interval-btns" style="display:flex; gap:0.4rem;"></div>
             <div id="chart-tabs" style="display:flex; gap:0.4rem; margin-left:0.5rem; padding-left:1rem; border-left:1px solid #3a3f52;"></div>
             <div id="chart-op-chips" style="display:flex; gap:0.4rem; flex-wrap:wrap;"></div>
-            <div id="chart-ema-btns" style="display:flex; gap:0.4rem;"></div>
-            <div id="chart-vp-btns" style="display:flex; gap:0.4rem;"></div>
+            <div id="chart-ind-wrap" style="position:relative;"><button id="chart-ind-btn" class="cb"></button><div id="chart-ind-menu" style="display:none;"></div></div>
             <span id="chart-source-label" style="color:#555e7a; font-size:0.78rem; margin-left:auto;"></span>
         </div>
         <div id="chart-body">
@@ -14915,7 +14919,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _emaOn = { 12: false, 25: false, 200: false };
         var _emaCols = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };   // mismos colores que analisis.html
         var _calcVals = {}; var _calcFocus = null;
-        var _vpOn = { m: false, a: false };   // VPRF mensual / anual
+        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null;   // VPRF mensual / anual
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
@@ -15016,39 +15020,38 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             });
         }
 
-        function buildEmaBtns() {
-            var c = $('chart-ema-btns'); c.innerHTML = '';
-            [12, 25, 200].forEach(function(n) {
-                var b = document.createElement('button');
-                b.textContent = 'EMA ' + n; b.className = 'cb' + (_emaOn[n] ? ' on' : '');
-                b.onclick = function() { _emaOn[n] = !_emaOn[n]; buildEmaBtns(); renderChart(); };
-                c.appendChild(b);
+        function indCount() { return (_emaOn[12] ? 1 : 0) + (_emaOn[25] ? 1 : 0) + (_emaOn[200] ? 1 : 0) + (_vpOn.m ? 1 : 0) + (_vpOn.a ? 1 : 0); }
+        function buildEmaBtns() { buildIndMenu(); }
+        function buildVpBtns() { buildIndMenu(); }
+        function buildIndMenu() {
+            var btn = $('chart-ind-btn'), menu = $('chart-ind-menu'); if (!btn || !menu) return;
+            var n = indCount();
+            btn.textContent = 'Indicadores' + (n ? ' (' + n + ')' : '') + ' ▾';
+            btn.className = 'cb' + (n ? ' on' : '');
+            var h = '<div class="ih">Medias</div>';
+            [12, 25, 200].forEach(function(k) { h += '<label class="ir"><input type="checkbox" data-ema="' + k + '"' + (_emaOn[k] ? ' checked' : '') + '><span class="dot" style="background:' + _emaCols[k] + '"></span>EMA ' + k + '</label>'; });
+            h += '<div class="ih">Volumen</div>';
+            [['m', [0, 1, 3, 6]], ['a', [0, 1, 3, 6, 12]]].forEach(function(r) {
+                var k = r[0], cfg = VP_CFG[k];
+                h += '<label class="ir"><input type="checkbox" data-vp="' + k + '"' + (_vpOn[k] ? ' checked' : '') + '><span class="dot" style="background:' + cfg.vah + '"></span>' + cfg.name + '<select data-vph="' + k + '" title="Perfiles anteriores (solo líneas POC, VAH y VAL)"' + (_vpOn[k] ? '' : ' disabled') + '>' +
+                    r[1].map(function(v) { return '<option value="' + v + '"' + (_vpHist[k] === v ? ' selected' : '') + '>' + (v ? v + ' anterior' + (v > 1 ? 'es' : '') : 'solo actual') + '</option>'; }).join('') + '</select></label>';
             });
+            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-vpext' + (_vpExt ? ' checked' : '') + '>Extender los anteriores hacia la derecha</label>';
+            menu.innerHTML = h;
+            menu.querySelectorAll('input[data-ema]').forEach(function(el) { el.onchange = function() { _emaOn[+el.dataset.ema] = el.checked; buildIndMenu(); renderChart(); }; });
+            menu.querySelectorAll('input[data-vp]').forEach(function(el) { el.onchange = function() { _vpOn[el.dataset.vp] = el.checked; buildIndMenu(); renderChart(); }; });
+            menu.querySelectorAll('select[data-vph]').forEach(function(el) { el.onchange = function() { _vpHist[el.dataset.vph] = +el.value; renderChart(); }; });
+            menu.querySelectorAll('input[data-vpext]').forEach(function(el) { el.onchange = function() { _vpExt = el.checked; renderChart(); }; });
         }
-
-
-        function buildVpBtns() {
-            var c = $('chart-vp-btns'); c.innerHTML = '';
-            ['m', 'a'].forEach(function(k) {
-                var b = document.createElement('button');
-                b.textContent = VP_CFG[k].name; b.className = 'cb' + (_vpOn[k] ? ' on' : '');
-                b.title = 'Visible en ' + VP_CFG[k].visTxt;
-                b.style.cssText = _vpOn[k] ? 'border-color:' + VP_CFG[k].vah + ';color:' + VP_CFG[k].vah + ';' : '';
-                b.onclick = function() { _vpOn[k] = !_vpOn[k]; buildVpBtns(); renderChart(); };
-                c.appendChild(b);
-            });
-        }
+        document.addEventListener('click', function(e) {
+            var menu = $('chart-ind-menu'), btn = $('chart-ind-btn'); if (!menu) return;
+            if (btn && btn.contains(e.target)) { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; return; }
+            if (!menu.contains(e.target)) menu.style.display = 'none';
+        });
 
         // ---- VPRF: mismo método que tus indicadores de TradingView (filas = rango del período anterior / 1000, reparto por velas del TF inferior, Value Area 70%) ----
-        async function calcVPRF(kind) {
-            var cfg = VP_CFG[kind], sym = _currentSymbol;
-            var res = await loadCandles(sym, cfg.lower);
-            if (!res || !res.candles.length || sym !== _currentSymbol) return null;
-            var d = res.candles, now = new Date();
-            var y = now.getUTCFullYear(), mo = now.getUTCMonth();
-            var start = kind === 'a' ? Date.UTC(y, 0, 1) / 1000 : Date.UTC(y, mo, 1) / 1000;
-            var pstart = kind === 'a' ? Date.UTC(y - 1, 0, 1) / 1000 : Date.UTC(y, mo - 1, 1) / 1000;
-            var cur = d.filter(function(c) { return c.time >= start; });
+        function profileOf(d, cfg, start, end, pstart) {
+            var cur = d.filter(function(c) { return c.time >= start && c.time < end; });
             if (!cur.length) return null;
             var prev = d.filter(function(c) { return c.time >= pstart && c.time < start; });
             var ref = cur[0].open, estRange = ref * 0.60, partial = false;
@@ -15058,12 +15061,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 if (d[0].time > pstart + 3 * (STEP[cfg.lower] || 3600)) partial = true;
             } else partial = true;
             var bin = estRange / cfg.rows;
-            var up = {}, dn = {}, tot = {}, minI = null, maxI = null;
+            var up = {}, dn = {}, tot = {}, minI = null, maxI = null, hi = -Infinity, lo = Infinity;
             cur.forEach(function(c) {
                 var sI = Math.floor((c.low - ref) / bin), eI = Math.floor((c.high - ref) / bin), nB = Math.max(1, eI - sI + 1);
                 var pu = c.close > c.open ? c.volume / nB : 0, pd = c.close > c.open ? 0 : c.volume / nB;
                 for (var i = sI; i <= eI; i++) { up[i] = (up[i] || 0) + pu; dn[i] = (dn[i] || 0) + pd; tot[i] = (tot[i] || 0) + pu + pd; }
                 minI = minI === null ? sI : Math.min(minI, sI); maxI = maxI === null ? eI : Math.max(maxI, eI);
+                if (c.high > hi) hi = c.high; if (c.low < lo) lo = c.low;
             });
             var maxV = -1, pocI = minI, total = 0, i2;
             for (i2 = minI; i2 <= maxI; i2++) { var v = tot[i2] || 0; total += v; if (v > maxV) { maxV = v; pocI = i2; } }
@@ -15080,7 +15084,23 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 groups.push({ lo: ref + g * bin, hi: ref + (g + gs) * bin, up: su, dn: sd });
                 if (su + sd > gmax) gmax = su + sd;
             }
-            return { kind: kind, poc: poc, vah: vah, val: val, start: start, groups: groups, gmax: gmax, partial: partial, src: res.src, candles: cur.length };
+            return { poc: poc, vah: vah, val: val, start: start, end: end, hi: hi, lo: lo, groups: groups, gmax: gmax, partial: partial, candles: cur.length };
+        }
+        function periodStart(kind, k) {
+            var now = new Date(), y = now.getUTCFullYear(), mo = now.getUTCMonth();
+            return kind === 'a' ? Date.UTC(y - k, 0, 1) / 1000 : Date.UTC(y, mo - k, 1) / 1000;
+        }
+        async function calcVPRF(kind) {
+            var cfg = VP_CFG[kind], sym = _currentSymbol, N = _vpHist[kind] || 0;
+            var perSec = kind === 'a' ? 365 * 86400 : 31 * 86400;
+            var res = await loadCandles(sym, cfg.lower, Math.ceil(((N + 2) * perSec) / (STEP[cfg.lower] || 3600)));
+            if (!res || !res.candles.length || sym !== _currentSymbol) return null;
+            var d = res.candles;
+            var cur = profileOf(d, cfg, periodStart(kind, 0), Infinity, periodStart(kind, 1));
+            if (!cur) return null;
+            cur.kind = kind; cur.src = res.src; cur.hist = [];
+            for (var k = 1; k <= N; k++) { var h = profileOf(d, cfg, periodStart(kind, k), periodStart(kind, k - 1), periodStart(kind, k + 1)); if (h) cur.hist.push(h); }
+            return cur;
         }
 
         function makeVPPrimitive(vp) {
@@ -15103,6 +15123,19 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                         var ym = (yh + yl) / 2;
                         if (g.up > 0) { ctx.fillStyle = cfg.up; ctx.fillRect(x0, yh, W * g.up / vp.gmax, Math.max(1, ym - yh)); }
                         if (g.dn > 0) { ctx.fillStyle = cfg.dn; ctx.fillRect(x0, ym, W * g.dn / vp.gmax, Math.max(1, yl - ym)); }
+                    });
+                    // perfiles anteriores: solo líneas POC / VAH / VAL punteadas y mástil blanco al inicio del período
+                    (vp.hist || []).forEach(function(h) {
+                        var hx0 = xAt((h.start - t0) / step), hx1 = _vpExt ? scope.mediaSize.width : xAt((h.end - t0) / step);
+                        if (hx1 < 0 || hx0 > scope.mediaSize.width) return;
+                        var yHi = sr.priceToCoordinate(h.hi), yLo = sr.priceToCoordinate(h.lo);
+                        if (yHi != null && yLo != null) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(hx0, yHi); ctx.lineTo(hx0, yLo); ctx.stroke(); }
+                        ctx.setLineDash([6, 4]); ctx.lineWidth = 1;
+                        [[h.poc, cfg.poc], [h.vah, cfg.vah], [h.val, cfg.vah]].forEach(function(l) {
+                            var y = sr.priceToCoordinate(l[0]); if (y == null) return;
+                            ctx.strokeStyle = l[1]; ctx.beginPath(); ctx.moveTo(hx0, y); ctx.lineTo(hx1, y); ctx.stroke();
+                        });
+                        ctx.setLineDash([]);
                     });
                     var xr = Math.max(lastX, x0 + 20);
                     [['POC', vp.poc, cfg.poc, 2], ['VAH', vp.vah, cfg.vah, 1], ['VAL', vp.val, cfg.vah, 1]].forEach(function(l) {
@@ -15186,11 +15219,17 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             if (!Array.isArray(d) || !d.length) return null;
             return d.map(function(x) { return { time: Math.floor(x[0] / 1000), open: parseFloat(x[1]), high: parseFloat(x[2]), low: parseFloat(x[3]), close: parseFloat(x[4]), volume: parseFloat(x[5]) }; });
         }
-        async function loadCandles(sym, iv) {
-            var step = STEP[iv] || 86400, want = TARGET[iv] || 500, nowS = Math.floor(Date.now() / 1000);
+        async function loadCandles(sym, iv, wantMin) {
+            var step = STEP[iv] || 86400, want = Math.max(TARGET[iv] || 500, wantMin || 0), nowS = Math.floor(Date.now() / 1000);
             var startS = nowS - want * step, key = sym + '|' + iv, base = [], src = '';
             var cached = await cacheGet(key);
-            if (cached && cached.c && cached.c.length) { base = cached.c; src = cached.src; startS = Math.max(startS, base[base.length - 1].time - 3 * step); }
+            var headFrom = null;
+            if (cached && cached.c && cached.c.length) {
+                base = cached.c; src = cached.src;
+                var req0 = cached.req0 || base[0].time;
+                if (startS < req0 - 3 * step) headFrom = startS;           // faltaba historia más antigua: se pide solo ese tramo
+                startS = Math.max(startS, base[base.length - 1].time - 3 * step);
+            }
             var order = src ? [src] : ['bingx', 'binance'], got = [], used = src;
             for (var f = 0; f < order.length && !got.length; f++) {
                 var from = startS * 1000, guard = 0;
@@ -15206,12 +15245,23 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 }
                 if (got.length) used = order[f];
             }
+            if (headFrom !== null && src) {
+                var hf = headFrom * 1000, hg = 0, stopAt = base[0].time;
+                while (hg++ < 8) {
+                    var hb = await (src === 'bingx' ? fetchBingx : fetchBinanceR)(sym, iv, hf);
+                    if (!hb || !hb.length) break;
+                    got = got.concat(hb);
+                    var hl = hb[hb.length - 1].time;
+                    if (hb.length < 1000 || hl >= stopAt) break;
+                    var hn = (hl + step) * 1000; if (hn <= hf) break; hf = hn;
+                }
+            }
             var map = {};
             base.forEach(function(c) { map[c.time] = c; });
             got.forEach(function(c) { map[c.time] = c; });
             var all = Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) { return a.time - b.time; });
             if (!all.length) return null;
-            if (got.length) cachePut(key, { c: all, src: used, upd: Date.now() });
+            if (got.length || headFrom !== null) cachePut(key, { c: all, src: used || src, upd: Date.now(), req0: Math.min(nowS - want * step, (cached && cached.req0) || Infinity) });
             return { candles: all, src: used || src };
         }
 
@@ -15230,7 +15280,28 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
 
         function ema(vals, n) { var k = 2 / (n + 1), out = [], p = null; for (var i = 0; i < vals.length; i++) { p = p === null ? vals[i] : vals[i] * k + p * (1 - k); out.push(p); } return out; }
 
+        function fmtBig(v) { if (!isFinite(v) || v <= 0) return '—'; var u = v >= 1e12 ? [1e12, 'T'] : v >= 1e9 ? [1e9, 'B'] : [1e6, 'M']; return (v / u[0]).toLocaleString('es-ES', { maximumFractionDigits: 2 }) + u[1] + ' US$'; }
+        async function loadCG(sym) {
+            _cg = null;
+            var asset = null;
+            if (_ctx && _ctx.assets) for (var a = 0; a < _ctx.assets.length; a++) if (String(_ctx.assets[a].symbol || '').toUpperCase() === sym.toUpperCase()) { asset = _ctx.assets[a]; break; }
+            var stored = asset && asset.market_cap_rank ? { rank: parseInt(asset.market_cap_rank), cap: null, ath: asset.ath ? parseFloat(asset.ath) : null, live: false } : null;
+            var id = asset && asset.coingecko_id;
+            if (!id) { _cg = stored; renderPanel(); return; }
+            var key = 'tm_cg_' + id, hit = null;
+            try { var raw = localStorage.getItem(key); if (raw) { var o = JSON.parse(raw); if (Date.now() - o.t < 3600000) hit = o.v; } } catch (e) {}
+            if (!hit) {
+                try {
+                    var r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=' + encodeURIComponent(id));
+                    if (r.ok) { var j = await r.json(); if (j && j[0]) { hit = { rank: j[0].market_cap_rank, cap: j[0].market_cap, ath: j[0].ath, athDate: j[0].ath_date, live: true }; try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), v: hit })); } catch (e) {} } }
+                } catch (e) {}
+            }
+            if (sym !== _currentSymbol) return;
+            _cg = hit || stored; renderPanel();
+        }
+
         async function loadInfo(sym) {
+            loadCG(sym);
             _info = null;
             var res = await loadCandles(sym, '1d');
             if (!res || res.candles.length < 30 || sym !== _currentSymbol) return;
@@ -15241,7 +15312,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             var candleATH = Math.max.apply(null, d.map(function(x) { return x.high; }));
             var asset = null;
             if (_ctx && _ctx.assets) { for (var a = 0; a < _ctx.assets.length; a++) { if (String(_ctx.assets[a].symbol || '').toUpperCase() === sym.toUpperCase()) { asset = _ctx.assets[a]; break; } } }
-            var storedATH = asset && asset.ath ? parseFloat(asset.ath) : 0;
+            var storedATH = Math.max(asset && asset.ath ? parseFloat(asset.ath) : 0, _cg && _cg.ath ? _cg.ath : 0);
             _info = { last: cl[n], chg24: (cl[n] / cl[n - 1] - 1) * 100, hi: hi, lo: lo, e12: e12[n], e25: e25[n], e200: e200[n], bars: cl.length,
                       ath: Math.max(storedATH || 0, candleATH), athSrc: storedATH && storedATH >= candleATH ? 'guardado' : 'velas', first: d[0].time, src: res.src };
             renderPanel();
@@ -15289,7 +15360,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 _series.setData(candles);
                 [12, 25, 200].forEach(function(n) {
                     if (!_emaOn[n]) return;
-                    var l = _chart.addLineSeries({ color: _emaCols[n], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                    var l = _chart.addLineSeries({ color: _emaCols[n], lineWidth: 1, priceLineVisible: false, lastValueVisible: true, title: 'EMA' + n, crosshairMarkerVisible: false });
                     var e = ema(candles.map(function(c) { return c.close; }), n);
                     l.setData(candles.map(function(c, i) { return { time: c.time, value: e[i] }; }));
                 });
@@ -15462,13 +15533,21 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 h += '</div>';
             });
             h += '<div class="sec"><div class="sh">Activo (1D)</div>';
+            if (_cg && _cg.rank) {
+                var rk = _cg.rank, rcls = rk <= 100 ? 'pos' : rk <= 300 ? 'warn' : 'neg';
+                h += kv('Ranking CoinGecko', '#' + rk + (rk > 300 ? ' · fuera del top 300' : rk > 100 ? ' · fuera del top 100' : '') + (_cg.live ? '' : ' (guardado)'), rcls);
+                if (_cg.cap) h += kv('Capitalización', fmtBig(_cg.cap));
+            }
             if (_info && _info.last) {
                 var i = _info, pos = function(a, b) { return a > b ? '<span class="pos">por encima</span>' : '<span class="neg">por debajo</span>'; };
                 h += kv('Cambio 24 h', fmtPct(i.chg24, true), i.chg24 >= 0 ? 'pos' : 'neg');
                 h += kv('Máx. 52 sem.', fmtP(i.hi)) + kv('Mín. 52 sem.', fmtP(i.lo));
                 h += kv('ATH' + (i.athSrc === 'guardado' ? ' (activos)' : ' (velas)'), fmtP(i.ath)) + kv('Desde el ATH', fmtPct((i.last / i.ath - 1) * 100, true), 'neg');
                 h += kv('Velas ' + (i.src === 'bingx' ? 'BingX' : 'Binance') + ' desde', fmtD(i.first * 1000));
-                h += kv('EMA 200', fmtP(i.e200) + (i.bars < 200 ? ' *' : '')) + kv('Precio vs EMA 200', pos(i.last, i.e200));
+                [[12, i.e12], [25, i.e25], [200, i.e200]].forEach(function(e) {
+                    var dd = (e[1] / i.last - 1) * 100;
+                    h += kv('<span style="color:' + _emaCols[e[0]] + '">EMA ' + e[0] + '</span>', fmtP(e[1]) + ' · ' + (dd >= 0 ? '▲ ' : '▼ ') + fmtPct(Math.abs(dd)) + (dd >= 0 ? ' sobre el precio' : ' bajo el precio') + (e[0] === 200 && i.bars < 200 ? ' *' : ''));
+                });
                 h += kv('EMA 12 / 25', i.e12 > i.e25 ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>');
                 if (i.bars < 200) h += '<div class="ps">* Menos de 200 velas diarias</div>';
             } else h += '<div class="ps">Cargando…</div>';
