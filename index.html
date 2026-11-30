@@ -8678,6 +8678,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 const allSymbols = Object.keys(COINGECKO_IDS).sort();
                 // Register setCurrentView so the overlay close button can call it
                 window._reactSetView = setCurrentView;
+                // Datos para el panel del gráfico (solo lectura; el overlay vive fuera de React)
+                window._chartOps = { futuros: operations, spot: spotOperations, prices: livePrices, db: supabaseClient };
                 // Open the chart overlay (outside React)
                 if (typeof window.openChart === 'function') {
                     window.openChart(allSymbols, chartSymbol, chartInterval);
@@ -14861,132 +14863,228 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
 
     </script>
     <!-- Chart overlay - outside React, controlled by JS -->
+    <style>
+        #chart-overlay .cb{background:rgba(168,178,193,0.05);border:1px solid rgba(168,178,193,0.15);color:#A8B2C1;border-radius:6px;padding:0.3rem 0.7rem;cursor:pointer;font-size:0.82rem;}
+        #chart-overlay .cb.on{background:rgba(124,157,212,0.25);border-color:rgba(124,157,212,0.5);color:#7C9DD4;font-weight:700;}
+        #chart-overlay .cb.tab{padding:0.3rem 0.9rem;font-weight:600;}
+        #chart-body{flex:1;display:flex;min-height:0;}
+        #chart-container{flex:2;min-width:0;}
+        #chart-panel{flex:1;min-width:300px;max-width:520px;overflow-y:auto;background:#212433;border-left:1px solid #3a3f52;padding:1rem 1.1rem;color:#E8ECEF;font-size:0.85rem;}
+        #chart-panel .pt{font-size:1.15rem;font-weight:700;margin-bottom:0.15rem;}
+        #chart-panel .ps{color:#A8B2C1;font-size:0.75rem;margin-bottom:0.8rem;}
+        #chart-panel .sec{margin-top:1rem;padding-top:0.8rem;border-top:1px solid rgba(124,157,212,0.15);}
+        #chart-panel .sh{color:#A8B2C1;font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;margin-bottom:0.5rem;}
+        #chart-panel .kv{display:flex;justify-content:space-between;padding:0.18rem 0;gap:0.8rem;}
+        #chart-panel .kv span:first-child{color:#A8B2C1;}
+        #chart-panel .big{font-size:1.6rem;font-weight:700;}
+        #chart-panel table{width:100%;border-collapse:collapse;font-size:0.76rem;}
+        #chart-panel th{color:#A8B2C1;font-weight:500;text-align:right;padding:0.2rem 0.2rem;}
+        #chart-panel td{text-align:right;padding:0.2rem 0.2rem;border-top:1px solid rgba(124,157,212,0.08);}
+        #chart-panel th:first-child,#chart-panel td:first-child{text-align:left;}
+        #chart-panel .pos{color:#88D498;} #chart-panel .neg{color:#E89BA5;} #chart-panel .warn{color:#F4D896;}
+        @media (max-width:900px){#chart-body{flex-direction:column;}#chart-container{flex:none;height:55vh;}#chart-panel{max-width:none;border-left:none;border-top:1px solid #3a3f52;}}
+    </style>
     <div id="chart-overlay" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:#1a1d29; z-index:999; flex-direction:column;">
         <div id="chart-overlay-header" style="background:#252836; border-bottom:1px solid #3a3f52; padding:0.8rem 1.2rem; display:flex; align-items:center; gap:1rem; flex-wrap:wrap;">
-            <button onclick="window.closeChart()" style="background:rgba(168,178,193,0.1); border:1px solid rgba(168,178,193,0.2); color:#A8B2C1; borderRadius:8px; padding:0.4rem 0.9rem; cursor:pointer; fontSize:0.88rem;">← Dashboard</button>
-            <select id="chart-symbol-select" style="background:#1a1d29; border:1px solid #3a3f52; color:#E8ECEF; borderRadius:6px; padding:0.3rem 0.6rem; fontSize:0.88rem;"></select>
+            <button onclick="window.closeChart()" style="background:rgba(168,178,193,0.1); border:1px solid rgba(168,178,193,0.2); color:#A8B2C1; border-radius:8px; padding:0.4rem 0.9rem; cursor:pointer; font-size:0.88rem;">← Dashboard</button>
+            <select id="chart-symbol-select" style="background:#1a1d29; border:1px solid #3a3f52; color:#E8ECEF; border-radius:6px; padding:0.3rem 0.6rem; font-size:0.88rem;"></select>
             <div id="chart-interval-btns" style="display:flex; gap:0.4rem;"></div>
-            <span id="chart-source-label" style="color:#555e7a; fontSize:0.78rem; margin-left:auto;"></span>
+            <div id="chart-tabs" style="display:flex; gap:0.4rem; margin-left:0.5rem; padding-left:1rem; border-left:1px solid #3a3f52;"></div>
+            <div id="chart-op-chips" style="display:flex; gap:0.4rem; flex-wrap:wrap;"></div>
+            <div id="chart-ema-btns" style="display:flex; gap:0.4rem;"></div>
+            <span id="chart-source-label" style="color:#555e7a; font-size:0.78rem; margin-left:auto;"></span>
         </div>
-        <div id="chart-container" style="flex:1; width:100%;"></div>
+        <div id="chart-body">
+            <div id="chart-container"></div>
+            <div id="chart-panel"></div>
+        </div>
     </div>
 
     <script>
     (function() {
-        var _chart = null;
-        var _ro = null;
-        var _currentSymbol = 'BTC';
-        var _currentInterval = '1d';
+        var _chart = null, _ro = null, _series = null;
+        var _currentSymbol = 'BTC', _currentInterval = '1d';
         var _symbols = [];
+        var _ctx = null;            // {futuros, spot, prices, db}
+        var _tab = 'libre';         // libre | futuros | spot
+        var _sel = null;            // operación seleccionada
+        var _selData = null;        // {entries, tps}
+        var _proj = 0.10;
+        var _emaOn = { 12: false, 25: false, 200: false };
+        var _emaCols = { 12: '#F4D896', 25: '#7C9DD4', 200: '#E89BA5' };
+        var _info = null;           // datos del activo (1D)
+        var _lastCandles = [];
         var _intervals = [
             {label:'1m',value:'1m'},{label:'5m',value:'5m'},{label:'15m',value:'15m'},
             {label:'1h',value:'1h'},{label:'4h',value:'4h'},{label:'1D',value:'1d'},{label:'1W',value:'1w'}
         ];
+        var $ = function(id) { return document.getElementById(id); };
+        function fmtP(p) { if (p == null || isNaN(p)) return '—'; var d = Math.abs(p) >= 100 ? 2 : Math.abs(p) >= 1 ? 4 : 6; return p.toLocaleString('es-ES', {minimumFractionDigits: d, maximumFractionDigits: d}); }
+        function fmtU(v, sign) { if (v == null || isNaN(v)) return '—'; var s = Math.abs(v).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2}); return (v < 0 ? '-' : (sign ? '+' : '')) + s + ' US$'; }
+        function fmtPct(v, sign) { if (v == null || isNaN(v)) return '—'; return (v < 0 ? '' : (sign ? '+' : '')) + v.toFixed(2) + '%'; }
+        function fmtD(t) { var d = new Date(t); return ('0'+d.getDate()).slice(-2) + '-' + ('0'+(d.getMonth()+1)).slice(-2) + '-' + d.getFullYear(); }
+        function kv(a, b, cls) { return '<div class="kv"><span>' + a + '</span><span class="' + (cls || '') + '">' + b + '</span></div>'; }
 
-window.openChart = function(symbols, symbol, interval) {
+        window.openChart = function(symbols, symbol, interval) {
+            var ov = $('chart-overlay');
+            // React vuelve a llamar a openChart en cada render mientras la vista está abierta:
+            // si ya está abierto solo refrescamos precios, sin reiniciar el gráfico.
+            if (ov.style.display === 'flex') { _ctx = window._chartOps || _ctx; renderPanel(); return; }
             _symbols = symbols || [];
+            _ctx = window._chartOps || null;
             _currentSymbol = symbol || 'BTC';
             _currentInterval = interval || '1d';
-
-            // Build symbol select
-            var sel = document.getElementById('chart-symbol-select');
-            sel.innerHTML = '';
-            _symbols.forEach(function(s) {
-                var opt = document.createElement('option');
-                opt.value = s; opt.textContent = s;
-                if (s === _currentSymbol) opt.selected = true;
-                sel.appendChild(opt);
-            });
-            sel.onchange = function() { _currentSymbol = this.value; renderChart(); updateIntervalBtns(); };
-
-            // Build interval buttons
-            updateIntervalBtns();
-
-            // Show overlay
-            var overlay = document.getElementById('chart-overlay');
-            overlay.style.display = 'flex';
-            document.getElementById('root').style.display = 'none';
-
+            _tab = 'libre'; _sel = null; _selData = null;
+            buildSymbolSelect();
+            updateIntervalBtns(); buildTabs(); buildChips(); buildEmaBtns();
+            ov.style.display = 'flex';
+            $('root').style.display = 'none';
             renderChart();
         };
 
         window.closeChart = function() {
             destroyChart();
-            document.getElementById('chart-overlay').style.display = 'none';
-            document.getElementById('root').style.display = 'block';
-            // Notify React
+            $('chart-overlay').style.display = 'none';
+            $('root').style.display = 'block';
             if (window._reactSetView) window._reactSetView('dashboard');
         };
 
-        function updateIntervalBtns() {
-            var container = document.getElementById('chart-interval-btns');
-            container.innerHTML = '';
-            _intervals.forEach(function(iv) {
-                var btn = document.createElement('button');
-                btn.textContent = iv.label;
-                btn.style.cssText = _currentInterval === iv.value
-                    ? 'background:rgba(124,157,212,0.25);border:1px solid rgba(124,157,212,0.5);color:#7C9DD4;border-radius:6px;padding:0.3rem 0.7rem;cursor:pointer;font-size:0.82rem;font-weight:700;'
-                    : 'background:rgba(168,178,193,0.05);border:1px solid rgba(168,178,193,0.15);color:#A8B2C1;border-radius:6px;padding:0.3rem 0.7rem;cursor:pointer;font-size:0.82rem;';
-                btn.onclick = function() { _currentInterval = iv.value; updateIntervalBtns(); renderChart(); };
-                container.appendChild(btn);
+        function buildSymbolSelect() {
+            var sel = $('chart-symbol-select');
+            sel.innerHTML = '';
+            var list = _symbols.slice();
+            if (list.indexOf(_currentSymbol) < 0) list.push(_currentSymbol);
+            list.forEach(function(s) {
+                var opt = document.createElement('option');
+                opt.value = s; opt.textContent = s;
+                if (s === _currentSymbol) opt.selected = true;
+                sel.appendChild(opt);
             });
-            document.getElementById('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
+            sel.onchange = function() { _currentSymbol = this.value; _sel = null; _selData = null; buildChips(); updateIntervalBtns(); renderChart(); };
+        }
+
+        function updateIntervalBtns() {
+            var c = $('chart-interval-btns'); c.innerHTML = '';
+            _intervals.forEach(function(iv) {
+                var b = document.createElement('button');
+                b.textContent = iv.label; b.className = 'cb' + (_currentInterval === iv.value ? ' on' : '');
+                b.onclick = function() { _currentInterval = iv.value; updateIntervalBtns(); renderChart(); };
+                c.appendChild(b);
+            });
+            $('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
+        }
+
+        function buildTabs() {
+            var c = $('chart-tabs'); c.innerHTML = '';
+            var nF = _ctx && _ctx.futuros ? _ctx.futuros.length : 0, nS = _ctx && _ctx.spot ? _ctx.spot.length : 0;
+            [['libre', 'Libre'], ['futuros', 'Futuros (' + nF + ')'], ['spot', 'Spot (' + nS + ')']].forEach(function(t) {
+                var b = document.createElement('button');
+                b.textContent = t[1]; b.className = 'cb tab' + (_tab === t[0] ? ' on' : '');
+                b.onclick = function() {
+                    _tab = t[0]; _sel = null; _selData = null;
+                    buildTabs(); buildChips();
+                    var list = _tab === 'futuros' ? (_ctx && _ctx.futuros) : _tab === 'spot' ? (_ctx && _ctx.spot) : null;
+                    if (list && list.length) selectOp(list[0]); else renderChart();
+                };
+                c.appendChild(b);
+            });
+        }
+
+        function buildChips() {
+            var c = $('chart-op-chips'); c.innerHTML = '';
+            var list = _tab === 'futuros' ? (_ctx && _ctx.futuros) : _tab === 'spot' ? (_ctx && _ctx.spot) : null;
+            if (!list) return;
+            if (!list.length) { c.innerHTML = '<span style="color:#A8B2C1;font-size:0.8rem;">Sin operaciones abiertas</span>'; return; }
+            list.forEach(function(op) {
+                var b = document.createElement('button');
+                b.textContent = op.crypto + (op.type === 'SHORT' ? ' ▼' : '');
+                b.className = 'cb' + (_sel && _sel.id === op.id ? ' on' : '');
+                b.onclick = function() { selectOp(op); };
+                c.appendChild(b);
+            });
+        }
+
+        function buildEmaBtns() {
+            var c = $('chart-ema-btns'); c.innerHTML = '';
+            [12, 25, 200].forEach(function(n) {
+                var b = document.createElement('button');
+                b.textContent = 'EMA ' + n; b.className = 'cb' + (_emaOn[n] ? ' on' : '');
+                b.onclick = function() { _emaOn[n] = !_emaOn[n]; buildEmaBtns(); renderChart(); };
+                c.appendChild(b);
+            });
+        }
+
+        async function selectOp(op) {
+            _sel = op; _selData = null;
+            _currentSymbol = op.crypto;
+            buildSymbolSelect(); buildChips(); updateIntervalBtns();
+            try {
+                if (_ctx && _ctx.db) {
+                    var e = await _ctx.db.from('entries').select('entry_price, margin, executed, units, created_at').eq('operation_id', op.id).order('created_at', { ascending: true });
+                    var t = await _ctx.db.from('take_profits').select('level, price, percentage, executed, created_at, units_sold').eq('operation_id', op.id);
+                    _selData = { entries: (e && e.data) || [], tps: (t && t.data) || [] };
+                }
+            } catch (err) { _selData = { entries: [], tps: [] }; }
+            if (_sel && _sel.id === op.id) renderChart();
         }
 
         function destroyChart() {
             if (_chart) { try { _chart.remove(); } catch(e) {} _chart = null; }
             if (_ro) { _ro.disconnect(); _ro = null; }
-            var c = document.getElementById('chart-container');
-            if (c) c.innerHTML = '';
+            _series = null;
+            var c = $('chart-container'); if (c) c.innerHTML = '';
+        }
+
+        async function getJSON(paths) {
+            var bases = ['https://api.binance.com', 'https://api1.binance.com'];
+            for (var i = 0; i < bases.length; i++) {
+                try { var r = await fetch(bases[i] + paths); if (r.ok) { var j = await r.json(); if (j) return j; } } catch (e) {}
+            }
+            var full = 'https://api.binance.com' + paths;
+            var prox = ['https://api.allorigins.win/get?url=' + encodeURIComponent(full), 'https://corsproxy.io/?' + encodeURIComponent(full)];
+            for (var k = 0; k < prox.length; k++) {
+                try { var r2 = await fetch(prox[k]); if (r2.ok) { var raw = await r2.json(); var j2 = raw.contents ? JSON.parse(raw.contents) : raw; if (j2) return j2; } } catch (e) {}
+            }
+            return null;
+        }
+
+        function ema(vals, n) { var k = 2 / (n + 1), out = [], p = null; for (var i = 0; i < vals.length; i++) { p = p === null ? vals[i] : vals[i] * k + p * (1 - k); out.push(p); } return out; }
+
+        async function loadInfo(sym) {
+            _info = null;
+            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=1d&limit=1000');
+            if (!Array.isArray(d) || d.length < 30 || sym !== _currentSymbol) return;
+            var cl = d.map(function(x) { return parseFloat(x[4]); });
+            var hi = d.slice(-365).map(function(x) { return parseFloat(x[2]); }), lo = d.slice(-365).map(function(x) { return parseFloat(x[3]); });
+            var e12 = ema(cl, 12), e25 = ema(cl, 25), e200 = ema(cl, 200), n = cl.length - 1;
+            _info = { last: cl[n], chg24: (cl[n] / cl[n - 1] - 1) * 100, hi: Math.max.apply(null, hi), lo: Math.min.apply(null, lo),
+                e12: e12[n], e25: e25[n], e200: e200[n], bars: cl.length };
+            renderPanel();
         }
 
         async function renderChart() {
-            var container = document.getElementById('chart-container');
+            var container = $('chart-container');
             if (!container) return;
             destroyChart();
             container.innerHTML = '<div style="color:#A8B2C1;text-align:center;padding:3rem;font-size:1rem;">Cargando grafico...</div>';
-            document.getElementById('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
-
+            $('chart-source-label').textContent = 'Binance: ' + _currentSymbol + 'USDT';
+            renderPanel();
+            loadInfo(_currentSymbol);
             try {
                 if (!window.LightweightCharts) {
                     await new Promise(function(res, rej) {
                         var s = document.createElement('script');
                         s.src = 'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';
-                        s.onload = res; s.onerror = rej;
-                        document.head.appendChild(s);
+                        s.onload = res; s.onerror = rej; document.head.appendChild(s);
                     });
                 }
-
-                var sym = _currentSymbol + 'USDT';
-                var iv = _currentInterval;
-                var urls = [
-                    'https://api.binance.com/api/v3/klines?symbol=' + sym + '&interval=' + iv + '&limit=500',
-                    'https://api1.binance.com/api/v3/klines?symbol=' + sym + '&interval=' + iv + '&limit=500',
-                    'https://api.allorigins.win/get?url=' + encodeURIComponent('https://api.binance.com/api/v3/klines?symbol=' + sym + '&interval=' + iv + '&limit=500'),
-                    'https://corsproxy.io/?' + encodeURIComponent('https://api.binance.com/api/v3/klines?symbol=' + sym + '&interval=' + iv + '&limit=500'),
-                ];
-
-                var data = null;
-                for (var i = 0; i < urls.length; i++) {
-                    try {
-                        var res = await fetch(urls[i]);
-                        if (res.ok) {
-                            var raw = await res.json();
-                            data = raw.contents ? JSON.parse(raw.contents) : raw;
-                            if (Array.isArray(data) && data.length > 0) break;
-                        }
-                    } catch(e) { continue; }
-                }
-
+                var data = await getJSON('/api/v3/klines?symbol=' + _currentSymbol + 'USDT&interval=' + _currentInterval + '&limit=500');
                 if (!data || !Array.isArray(data) || data.length === 0) {
                     container.innerHTML = '<div style="color:#F4A9A8;text-align:center;padding:3rem;">No se encontraron datos para ' + _currentSymbol + '</div>';
                     return;
                 }
-
-                var candles = data.map(function(d) {
-                    return { time: Math.floor(d[0]/1000), open: parseFloat(d[1]), high: parseFloat(d[2]), low: parseFloat(d[3]), close: parseFloat(d[4]) };
-                });
-
+                var candles = data.map(function(d) { return { time: Math.floor(d[0]/1000), open: parseFloat(d[1]), high: parseFloat(d[2]), low: parseFloat(d[3]), close: parseFloat(d[4]) }; });
+                _lastCandles = candles;
                 container.innerHTML = '';
                 _chart = LightweightCharts.createChart(container, {
                     width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80,
@@ -14996,24 +15094,140 @@ window.openChart = function(symbols, symbol, interval) {
                     rightPriceScale: { borderColor: '#3a3f52' },
                     timeScale: { borderColor: '#3a3f52', timeVisible: true, secondsVisible: false },
                 });
-
-                var series = _chart.addCandlestickSeries({
-                    upColor: '#88D498', downColor: '#F4A9A8',
-                    borderUpColor: '#88D498', borderDownColor: '#F4A9A8',
+                _series = _chart.addCandlestickSeries({
+                    upColor: '#88D498', downColor: '#F4A9A8', borderUpColor: '#88D498', borderDownColor: '#F4A9A8',
                     wickUpColor: '#88D498', wickDownColor: '#F4A9A8',
                 });
-                series.setData(candles);
+                _series.setData(candles);
+                [12, 25, 200].forEach(function(n) {
+                    if (!_emaOn[n]) return;
+                    var l = _chart.addLineSeries({ color: _emaCols[n], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                    var e = ema(candles.map(function(c) { return c.close; }), n);
+                    l.setData(candles.map(function(c, i) { return { time: c.time, value: e[i] }; }));
+                });
+                drawOverlays();
                 _chart.timeScale().fitContent();
-
                 _ro = new ResizeObserver(function() {
                     if (_chart) _chart.applyOptions({ width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80 });
                 });
                 _ro.observe(container);
-
             } catch(err) {
                 container.innerHTML = '<div style="color:#F4A9A8;text-align:center;padding:3rem;">Error: ' + err.message + '</div>';
             }
         }
+
+        // ---- cálculos de la operación (misma lógica que la vista "Ver") ----
+        function calcOp(op) {
+            if (!op) return null;
+            var ent = (_selData && _selData.entries) || [];
+            var sumExec = 0, sumMargin = 0;
+            ent.forEach(function(x) { sumExec += parseFloat(x.executed || 0); sumMargin += parseFloat(x.margin || 0); });
+            var own = op.ownCapital || 0, add = op.additionalMargin || 0, esc = op.marginDeleverage || 0;
+            var capAct = own + add + esc, capPos = own + add;
+            var ratio = sumMargin > 0 ? capPos / sumMargin : 1;
+            var isSpot = op.operationType === 'spot';
+            var totalExec = isSpot ? capAct : (sumExec > 0 ? sumExec * ratio : (op.totalInvestment || capAct));
+            var lev = op.leverage || 1;
+            var effLev = !isSpot && totalExec > 0 && capAct > 0 ? totalExec / capAct : lev;
+            var short = op.type === 'SHORT';
+            var liq = null;
+            if (!isSpot && op.pepp > 0) liq = short ? op.pepp * (1 + 1 / effLev) : op.pepp * (1 - 1 / effLev);
+            return { own: own, add: add, esc: esc, capAct: capAct, totalExec: totalExec, effLev: effLev, liq: liq, short: short, isSpot: isSpot,
+                     stopDanger: isSpot ? 0 : Math.max(0, totalExec - capAct) };
+        }
+        function livePx() {
+            var s = _currentSymbol;
+            var p = _ctx && _ctx.prices ? _ctx.prices[s] : null;
+            if (p) return p;
+            if (_lastCandles.length) return _lastCandles[_lastCandles.length - 1].close;
+            return _info ? _info.last : null;
+        }
+
+        function drawOverlays() {
+            if (!_series || !_sel || _sel.crypto !== _currentSymbol) return;
+            var c = calcOp(_sel);
+            var pl = function(price, color, title, style) { if (price && isFinite(price) && price > 0) _series.createPriceLine({ price: price, color: color, lineWidth: 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title }); };
+            pl(_sel.pepp, '#7C9DD4', 'PEPP', 0);
+            if (c.liq) pl(c.liq, '#E89BA5', 'LIQ', 0);
+            if (_selData) {
+                (_selData.tps || []).forEach(function(t) { if (!t.executed) pl(parseFloat(t.price), '#88D498', 'TP' + (t.level || ''), 2); });
+                var ent = _selData.entries || [], short = c.short, times = _lastCandles.map(function(k) { return k.time; });
+                var mk = [], first = times[0];
+                ent.forEach(function(x, i) {
+                    var ts = Math.floor(new Date(x.created_at).getTime() / 1000);
+                    if (ts < first) return;
+                    var lo = 0, hi = times.length - 1, idx = -1;
+                    while (lo <= hi) { var m = (lo + hi) >> 1; if (times[m] <= ts) { idx = m; lo = m + 1; } else hi = m - 1; }
+                    if (idx < 0) return;
+                    mk.push({ time: times[idx], position: short ? 'aboveBar' : 'belowBar', color: '#F4D896', shape: short ? 'arrowDown' : 'arrowUp', text: ent.length <= 12 ? String(i + 1) : '' });
+                });
+                mk.sort(function(a, b) { return a.time - b.time; });
+                if (mk.length) _series.setMarkers(mk);
+            }
+        }
+
+        function renderPanel() {
+            var p = $('chart-panel'); if (!p) return;
+            var h = '', px = livePx();
+            var op = (_sel && _sel.crypto === _currentSymbol) ? _sel : null;
+            if (op) {
+                var c = calcOp(op), dir = c.short ? -1 : 1, units = op.totalUnits || 0;
+                var pnl = px && op.pepp ? (px - op.pepp) * units * dir : null;
+                var roi = pnl != null && c.capAct > 0 ? pnl / c.capAct * 100 : null;
+                var dPepp = px && op.pepp ? (px / op.pepp - 1) * 100 : null;
+                var dLiq = px && c.liq ? (c.liq / px - 1) * 100 : null;
+                h += '<div class="pt">' + op.crypto + ' · ' + (c.isSpot ? 'SPOT' : (c.short ? 'SHORT' : 'LONG') + ' ' + (op.leverage || 1) + 'x') + '</div>';
+                h += '<div class="ps">Operación abierta' + (op.createdAt ? ' desde ' + fmtD(op.createdAt) : '') + '</div>';
+                h += '<div class="big ' + (pnl == null ? '' : pnl >= 0 ? 'pos' : 'neg') + '">' + (pnl == null ? '—' : fmtU(pnl, true)) + '</div>';
+                h += '<div class="ps">' + (roi == null ? '' : fmtPct(roi, true) + ' sobre ' + (c.isSpot ? 'lo invertido' : 'el margen')) + ' · precio actual ' + fmtP(px) + '</div>';
+                h += '<div class="sec"><div class="sh">Posición</div>';
+                h += kv('PEPP', fmtP(op.pepp)) + kv('Unidades', units ? units.toLocaleString('es-ES', { maximumFractionDigits: 4 }) : '—');
+                h += kv(c.isSpot ? 'Invertido' : 'Margen', fmtU(c.own + c.add));
+                if (!c.isSpot) {
+                    h += kv('Margen extra (escudo)', fmtU(c.esc)) + kv('Posición total', fmtU(c.totalExec)) + kv('Apalancamiento efectivo', c.effLev.toFixed(2) + 'x');
+                }
+                h += kv('Precio vs PEPP', dPepp == null ? '—' : fmtPct(dPepp, true), dPepp == null ? '' : dPepp >= 0 ? 'pos' : 'neg') + '</div>';
+                if (!c.isSpot) {
+                    h += '<div class="sec"><div class="sh">Riesgo</div>';
+                    h += kv('Precio de liquidación', fmtP(c.liq), 'neg') + kv('Distancia a liquidación', dLiq == null ? '—' : fmtPct(dLiq, true), 'warn');
+                    h += kv('Stop danger', fmtU(c.stopDanger));
+                    if (px && c.liq && op.pepp && c.totalExec > 0) {
+                        var target = c.short ? px * 1.5 : px * 0.5;           // liquidación al 50% del precio actual
+                        var ratioT = target / op.pepp;
+                        var inv = c.short ? (ratioT - 1) : (1 - ratioT);
+                        if (inv > 0) { var need = c.totalExec * inv - c.capAct; if (need > 0) h += kv('Margen extra para liq. a ' + (c.short ? '+' : '-') + '50%', fmtU(need), 'warn'); }
+                    }
+                    h += '</div>';
+                }
+                var pct = _proj, base = units * (op.pepp || 0), gain = base * pct;
+                h += '<div class="sec"><div class="sh">Proyección si llega a PEPP +' + Math.round(pct * 100) + '%</div>';
+                h += '<div style="margin-bottom:0.5rem;">' + [0.05, 0.1, 0.2].map(function(v) { return '<button class="cb' + (v === pct ? ' on' : '') + '" onclick="window._chartProj(' + v + ')" style="margin-right:0.3rem;">+' + Math.round(v * 100) + '%</button>'; }).join('') + '</div>';
+                h += kv('Precio objetivo', fmtP((op.pepp || 0) * (c.short ? 1 - pct : 1 + pct))) + kv('Ganancia', fmtU(gain), 'pos');
+                h += '</div>';
+                var ent = (_selData && _selData.entries) || [];
+                if (ent.length) {
+                    h += '<div class="sec"><div class="sh">Entradas (' + ent.length + ')</div><table><tr><th>#</th><th>Fecha</th><th>Precio</th><th>Margen</th></tr>';
+                    ent.slice(-15).forEach(function(x, i, a) { var n = ent.length - a.length + i + 1; h += '<tr><td>' + n + '</td><td>' + fmtD(x.created_at) + '</td><td>' + fmtP(parseFloat(x.entry_price)) + '</td><td>' + fmtU(parseFloat(x.margin || 0)) + '</td></tr>'; });
+                    h += '</table>' + (ent.length > 15 ? '<div class="ps" style="margin-top:0.3rem;">Se muestran las últimas 15</div>' : '') + '</div>';
+                }
+            } else {
+                h += '<div class="pt">' + _currentSymbol + '</div><div class="ps">Modo libre · elige Futuros o Spot arriba para ver tus operaciones</div>';
+                if (px) h += '<div class="big">' + fmtP(px) + '</div>';
+            }
+            h += '<div class="sec"><div class="sh">Activo (1D)</div>';
+            if (_info && _info.last) {
+                var i = _info, pos = function(a, b) { return a > b ? '<span class="pos">por encima</span>' : '<span class="neg">por debajo</span>'; };
+                h += kv('Cambio 24 h', fmtPct(i.chg24, true), i.chg24 >= 0 ? 'pos' : 'neg');
+                h += kv('Máx. 52 sem.', fmtP(i.hi)) + kv('Mín. 52 sem.', fmtP(i.lo));
+                h += kv('Desde el máximo', fmtPct((i.last / i.hi - 1) * 100, true), 'neg');
+                h += kv('EMA 200', fmtP(i.e200) + (i.bars < 200 ? ' *' : '')) + kv('Precio vs EMA 200', pos(i.last, i.e200));
+                h += kv('EMA 12 / 25', i.e12 > i.e25 ? '<span class="pos">alcista</span>' : '<span class="neg">bajista</span>');
+                if (i.bars < 200) h += '<div class="ps">* Menos de 200 velas diarias</div>';
+            } else h += '<div class="ps">Cargando…</div>';
+            h += '</div>';
+            p.innerHTML = h;
+        }
+        window._chartProj = function(v) { _proj = v; renderPanel(); };
     })();
     </script>
 </body>
