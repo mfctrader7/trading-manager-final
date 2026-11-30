@@ -14877,6 +14877,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         #chart-panel .kv{display:flex;justify-content:space-between;padding:0.18rem 0;gap:0.8rem;}
         #chart-panel .kv span:first-child{color:#A8B2C1;}
         #chart-panel .big{font-size:1.6rem;font-weight:700;}
+        #chart-panel input[type=number]{-moz-appearance:textfield;}#chart-panel input[type=number]::-webkit-outer-spin-button,#chart-panel input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
         #chart-panel table{width:100%;border-collapse:collapse;font-size:0.76rem;}
         #chart-panel th{color:#A8B2C1;font-weight:500;text-align:right;padding:0.2rem 0.2rem;}
         #chart-panel td{text-align:right;padding:0.2rem 0.2rem;border-top:1px solid rgba(124,157,212,0.08);}
@@ -14918,7 +14919,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
-        var _myTP = ['', '', ''];
+        var _myTP = [{p:'',pct:''},{p:'',pct:''},{p:'',pct:''}]; var _myBase = [null,null,null]; var _projLine = false;
         var VP_CFG = {
             m: { name: 'VPRF Mensual', tag: 'M', lower: '1h', rows: 1000, va: 70, widthDays: 30, widthPct: 45, poc: '#EF5350', vah: '#FB8C00', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['4h', '1d', '1w'], visTxt: '4h a 1W' },
             a: { name: 'VPRF Anual', tag: 'A', lower: '1d', rows: 1000, va: 70, widthDays: 365, widthPct: 45, poc: '#EF5350', vah: '#E53935', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1d', '1w'], visTxt: '1D a 1W' }
@@ -15103,14 +15104,15 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                         if (g.up > 0) { ctx.fillStyle = cfg.up; ctx.fillRect(x0, yh, W * g.up / vp.gmax, Math.max(1, ym - yh)); }
                         if (g.dn > 0) { ctx.fillStyle = cfg.dn; ctx.fillRect(x0, ym, W * g.dn / vp.gmax, Math.max(1, yl - ym)); }
                     });
-                    var xr = Math.min(scope.mediaSize.width - 4, Math.max(lastX, x0 + 20));
+                    var xr = Math.max(lastX, x0 + 20);
                     [['POC', vp.poc, cfg.poc, 2], ['VAH', vp.vah, cfg.vah, 1], ['VAL', vp.val, cfg.vah, 1]].forEach(function(l) {
                         var y = sr.priceToCoordinate(l[1]); if (y == null) return;
                         ctx.strokeStyle = l[2]; ctx.lineWidth = l[3]; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(xr, y); ctx.stroke();
                         var txt = l[0] + ' ' + cfg.tag + ' ' + fmtP(l[1]);
                         ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8;
-                        ctx.fillStyle = l[2]; ctx.fillRect(xr - tw, y - 8, tw, 16);
-                        ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, xr - tw + 4, y);
+                        var lx = Math.min(xr + 4, scope.mediaSize.width - tw - 2);
+                        ctx.fillStyle = l[2]; ctx.fillRect(lx, y - 8, tw, 16);
+                        ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
                     });
                 });
             } };
@@ -15144,7 +15146,15 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     _selData = { entries: (e && e.data) || [], tps: (t && t.data) || [] };
                 }
             } catch (err) { _selData = { entries: [], tps: [] }; }
+            // Simulador de TP: parte de los TP que ya tienes en el sistema (solo lectura; editar aquí NO modifica tu operación)
+            var sys = ((_selData && _selData.tps) || []).filter(function(t) { return !t.executed && parseFloat(t.price) > 0; }).sort(function(a, b) { return a.level - b.level; });
+            _myTP = [0, 1, 2].map(function(i) { return sys[i] ? { p: String(parseFloat(sys[i].price)), pct: String(parseFloat(sys[i].percentage) || '') } : { p: '', pct: '' }; });
+            _myBase = _myTP.map(function(r) { return r.p ? { p: r.p, pct: r.pct } : null; });
             if (_sel && _sel.id === op.id) renderChart();
+        }
+        function effTPs() {
+            var rows = _myTP.filter(function(r) { return parseFloat(r.p) > 0; });
+            return rows.map(function(r) { var pc = parseFloat(r.pct); return { p: parseFloat(r.p), frac: isFinite(pc) && pc > 0 ? pc / 100 : 1 / rows.length }; });
         }
 
         function destroyChart() {
@@ -15274,6 +15284,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     upColor: '#88D498', downColor: '#F4A9A8', borderUpColor: '#88D498', borderDownColor: '#F4A9A8',
                     wickUpColor: '#88D498', wickDownColor: '#F4A9A8',
                 });
+                var lc = candles[candles.length - 1].close, prec = lc >= 100 ? 2 : lc >= 1 ? 4 : lc >= 0.1 ? 5 : lc >= 0.01 ? 6 : 8;
+                _series.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
                 _series.setData(candles);
                 [12, 25, 200].forEach(function(n) {
                     if (!_emaOn[n]) return;
@@ -15282,8 +15294,9 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     l.setData(candles.map(function(c, i) { return { time: c.time, value: e[i] }; }));
                 });
                 drawOverlays();
-                attachVPs(_series);
                 _chart.timeScale().fitContent();
+                if (_vpOn.m || _vpOn.a) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(125 / Math.max(0.3, sp0))) }); } }
+                attachVPs(_series);
                 _ro = new ResizeObserver(function() {
                     if (_chart) _chart.applyOptions({ width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80 });
                 });
@@ -15329,13 +15342,11 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             var pl = function(price, color, title, style, w) { if (price && isFinite(price) && price > 0) _plines.push(_series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
             pl(_sel.pepp, '#7C9DD4', 'PEPP', 0);
             if (c.liq) pl(c.liq, '#E89BA5', 'LIQ', 0);
-            // objetivos predeterminados sobre el PEPP (+5 / +10 / +20 %); el seleccionado resalta
-            if (_sel.pepp > 0) [0.05, 0.1, 0.2].forEach(function(v) {
-                var px2 = _sel.pepp * (c.short ? 1 - v : 1 + v), on = v === _proj;
-                pl(px2, on ? 'rgba(136,212,152,0.95)' : 'rgba(136,212,152,0.35)', 'Obj +' + Math.round(v * 100) + '%', 3, on ? 2 : 1);
-            });
+            // objetivo +x% sobre el PEPP: solo si lo has activado en el panel (línea punteada fina)
+            if (_sel.pepp > 0 && _projLine) pl(_sel.pepp * (c.short ? 1 - _proj : 1 + _proj), 'rgba(136,212,152,0.85)', 'Obj +' + Math.round(_proj * 100) + '%', 1, 1);
             if (_selData) (_selData.tps || []).forEach(function(t) { if (!t.executed) pl(parseFloat(t.price), '#88D498', 'TP' + (t.level || ''), 2, 2); });
-            _myTP.forEach(function(v, i) { var n = parseFloat(v); if (n > 0) pl(n, '#F4D896', 'Mi TP' + (i + 1), 2, 1); });
+            // TP simulados: solo los que has cambiado respecto a los del sistema
+            _myTP.forEach(function(r, i) { var n = parseFloat(r.p); if (n > 0 && !(_myBase[i] && parseFloat(_myBase[i].p) === n)) pl(n, '#F4D896', 'Sim TP' + (i + 1), 2, 1); });
         }
 
         function drawOverlays() {
@@ -15392,8 +15403,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     h += '</div>';
                 }
                 var pct = _proj, base = units * (op.pepp || 0), gain = base * pct;
-                h += '<div class="sec"><div class="sh">Proyección si llega a PEPP +' + Math.round(pct * 100) + '%</div>';
-                h += '<div style="margin-bottom:0.5rem;">' + [0.05, 0.1, 0.2].map(function(v) { return '<button class="cb' + (v === pct ? ' on' : '') + '" onclick="window._chartProj(' + v + ')" style="margin-right:0.3rem;">+' + Math.round(v * 100) + '%</button>'; }).join('') + '</div>';
+                h += '<div class="sec"><div class="sh">Proyección si llega a PEPP +' + Math.round(pct * 100) + '%</div><div class="ps" style="margin-bottom:0.4rem;">Pulsa un porcentaje para ver su línea en el gráfico; vuelve a pulsarlo para quitarla</div>';
+                h += '<div style="margin-bottom:0.5rem;">' + [0.05, 0.1, 0.2].map(function(v) { return '<button class="cb' + (_projLine && v === pct ? ' on' : '') + '" onclick="window._chartProj(' + v + ')" style="margin-right:0.3rem;">+' + Math.round(v * 100) + '%</button>'; }).join('') + '</div>';
                 h += kv('Precio objetivo', fmtP((op.pepp || 0) * (c.short ? 1 - pct : 1 + pct))) + kv('Ganancia', fmtU(gain), 'pos');
                 h += '</div>';
                 // Proyección con los TP configurados (solo los pendientes)
@@ -15411,13 +15422,17 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     h += '</table>' + kv('Total si se cumplen todos', fmtU(totP, true), totP >= 0 ? 'pos' : 'neg');
                 }
                 h += '</div>';
-                // Mis objetivos (simulación, no se guarda)
-                h += '<div class="sec"><div class="sh">Mis objetivos (simulación, no se guardan)</div>';
-                for (var q = 0; q < 3; q++) h += '<div class="kv"><span>TP' + (q + 1) + ' precio</span><input id="mytp-' + q + '" type="number" step="any" value="' + (_myTP[q] || '') + '" oninput="window._chartMyTP(' + q + ')" style="width:120px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;"></div>';
+                // Simulador de TP (no modifica tu operación)
+                h += '<div class="sec"><div class="sh">Simular otros TP (no modifica tu operación)</div>';
+                h += '<div class="ps">Parte de los TP que tienes en el sistema. Puedes cambiar precio y % de la posición; nada se guarda.</div>';
+                var inpS = 'width:90px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;';
+                h += '<table><tr><th>TP</th><th>Precio</th><th>% posición</th></tr>';
+                for (var q = 0; q < 3; q++) h += '<tr><td>' + (q + 1) + '</td><td><input id="mytp-p-' + q + '" type="number" step="any" value="' + (_myTP[q].p || '') + '" oninput="window._chartMyTP(' + q + ',\'p\')" style="' + inpS + '"></td><td><input id="mytp-pct-' + q + '" type="number" step="any" value="' + (_myTP[q].pct || '') + '" placeholder="auto" oninput="window._chartMyTP(' + q + ',\'pct\')" style="' + inpS + 'width:70px;"></td></tr>';
+                h += '</table><div style="margin:0.4rem 0;"><button class="cb" onclick="window._chartResetTP()">Restablecer a los TP del sistema</button></div>';
                 h += '<div id="mytp-out"></div></div>';
                 // Calculadora de DCA / margen
                 h += '<div class="sec"><div class="sh">Calculadora ' + (c.isSpot ? 'de compra' : 'de entrada / margen') + '</div>';
-                var cin = function(id, lbl, ph) { return '<div class="kv"><span>' + lbl + '</span><input id="' + id + '" type="number" step="any" placeholder="' + ph + '" value="' + (_calcVals[id] != null ? _calcVals[id] : '') + '" oninput="window._chartCalc(\'' + id + '\')" style="width:120px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;"></div>'; };
+                var cin = function(id, lbl, ph) { return '<div class="kv"><span>' + lbl + '</span><input id="' + id + '" type="number" step="any" placeholder="' + ph + '" value="' + (_calcVals[id] != null ? _calcVals[id] : '') + '" oninput="window._chartCalc(\'' + id + '\')" style="width:150px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;"></div>'; };
                 h += cin('calc-px', 'Precio de entrada', px ? fmtP(px) : '');
                 h += cin('calc-m', c.isSpot ? 'Monto a comprar ($)' : 'Margen nuevo ($)', '0');
                 if (!c.isSpot) h += cin('calc-esc', 'Margen extra / escudo ($)', '0');
@@ -15466,12 +15481,15 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         }
         function runMyTP() {
             var out = $('mytp-out'); if (!out || !_sel || _sel.crypto !== _currentSymbol) return;
-            var op = _sel, c = calcOp(op), units = op.totalUnits || 0, px = livePx(), h = '';
-            _myTP.forEach(function(v, i) {
-                var n = parseFloat(v); if (!(n > 0)) return;
-                var g = (n - op.pepp) * units * (c.short ? -1 : 1);
-                h += kv('TP' + (i + 1) + ': falta ' + (px ? fmtPct((n / px - 1) * 100, true) : '—'), fmtU(g, true) + ' (toda la posición)', g >= 0 ? 'pos' : 'neg');
+            var op = _sel, c = calcOp(op), units = op.totalUnits || 0, px = livePx(), h = '', tot = 0, sumPct = 0, rows = effTPs();
+            if (!rows.length) { out.innerHTML = '<div class="ps">Escribe un precio para simular</div>'; return; }
+            h += '<table><tr><th>TP</th><th>Falta</th><th>Ganancia</th></tr>';
+            rows.forEach(function(r, i) {
+                var g = (r.p - op.pepp) * units * r.frac * (c.short ? -1 : 1); tot += g; sumPct += r.frac * 100;
+                h += '<tr><td>' + fmtP(r.p) + ' (' + Math.round(r.frac * 100) + '%)</td><td>' + (px ? fmtPct((r.p / px - 1) * 100, true) : '—') + '</td><td class="' + (g >= 0 ? 'pos' : 'neg') + '">' + fmtU(g, true) + '</td></tr>';
             });
+            h += '</table>' + kv('Total simulado', fmtU(tot, true), tot >= 0 ? 'pos' : 'neg');
+            if (sumPct > 100.5) h += '<div class="ps" style="color:#F4D896;">Los porcentajes suman ' + Math.round(sumPct) + '%: más del 100% de la posición</div>';
             out.innerHTML = h;
         }
         function runCalc() {
@@ -15485,7 +15503,12 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 var au = m / price, nu = units + au, np = nu > 0 ? ((op.pepp * units) + m) / nu : 0;
                 h += kv('Nuevo PEPP', fmtP(np), np < op.pepp ? 'pos' : '') + kv('Cambio de PEPP', fmtPct((np / op.pepp - 1) * 100, true), np < op.pepp ? 'pos' : 'warn');
                 h += kv('Unidades', nu.toLocaleString('es-ES', { maximumFractionDigits: 4 })) + kv('Total invertido', fmtU(c.own + c.add + m));
-                if (px) h += kv('Ganancia al precio actual', fmtU((px - np) * nu, true), px >= np ? 'pos' : 'neg');
+                if (px) {
+                    var pnlS = (px - np) * nu, invS = c.own + c.add + m;
+                    h += kv('P&L al precio actual', fmtU(pnlS, true), pnlS >= 0 ? 'pos' : 'neg') + kv('P&L sobre lo invertido', fmtPct(pnlS / invS * 100, true), pnlS >= 0 ? 'pos' : 'neg');
+                    h += kv('Subida para empatar (antes → después)', fmtPct((op.pepp / px - 1) * 100, true) + ' → ' + fmtPct((np / px - 1) * 100, true), 'warn');
+                    h += '<div class="ps">Comprar al precio actual no cambia el P&L en dólares: baja el PEPP y por eso baja el % de pérdida y la subida necesaria.</div>';
+                }
             } else {
                 var notional = m * (op.leverage || 1), au2 = notional / price, nu2 = units + au2;
                 var np2 = nu2 > 0 ? ((op.pepp * units) + price * au2) / nu2 : op.pepp;
@@ -15497,13 +15520,30 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 if (liq2 && px) h += kv('Distancia a liquidación', fmtPct((liq2 / px - 1) * 100, true), 'warn');
                 h += kv('Antes', c.liq ? fmtP(c.liq) : '—');
                 h += kv('Usa de tu liquidez', fmtU(m + esc));
-                if (px) h += kv('P&L al precio actual', fmtU((px - np2) * nu2 * (c.short ? -1 : 1), true), ((px - np2) * (c.short ? -1 : 1)) >= 0 ? 'pos' : 'neg');
+                if (px) {
+                    var pnlF = (px - np2) * nu2 * (c.short ? -1 : 1);
+                    h += kv('P&L al precio actual', fmtU(pnlF, true), pnlF >= 0 ? 'pos' : 'neg') + kv('ROI sobre el margen', fmtPct(cap2 > 0 ? pnlF / cap2 * 100 : null, true), pnlF >= 0 ? 'pos' : 'neg');
+                    h += kv('Cambio para empatar (antes → después)', fmtPct((op.pepp / px - 1) * 100 * (c.short ? -1 : 1), true) + ' → ' + fmtPct((np2 / px - 1) * 100 * (c.short ? -1 : 1), true), 'warn');
+                }
+            }
+            var rowsT = effTPs();
+            if (rowsT.length) {
+                var nuT = c.isSpot ? units + m / price : units + (m * (op.leverage || 1)) / price;
+                var npT = c.isSpot ? (nuT > 0 ? ((op.pepp * units) + m) / nuT : 0) : (nuT > 0 ? ((op.pepp * units) + price * (m * (op.leverage || 1)) / price) / nuT : op.pepp);
+                h += '<div class="sh" style="margin-top:0.7rem;">Tus TP con esta compra</div><table><tr><th>TP</th><th>Antes</th><th>Después</th></tr>';
+                var d0 = c.short ? -1 : 1, t0 = 0, t1 = 0;
+                rowsT.forEach(function(r) {
+                    var g0 = (r.p - op.pepp) * units * r.frac * d0, g1 = (r.p - npT) * nuT * r.frac * d0; t0 += g0; t1 += g1;
+                    h += '<tr><td>' + fmtP(r.p) + ' (' + Math.round(r.frac * 100) + '%)</td><td>' + fmtU(g0, true) + '</td><td class="' + (g1 >= 0 ? 'pos' : 'neg') + '">' + fmtU(g1, true) + '</td></tr>';
+                });
+                h += '<tr><td><b>Total</b></td><td><b>' + fmtU(t0, true) + '</b></td><td class="' + (t1 >= 0 ? 'pos' : 'neg') + '"><b>' + fmtU(t1, true) + '</b></td></tr></table>';
             }
             out.innerHTML = h;
         }
         window._chartCalc = function(id) { var el = $(id); _calcVals[id] = el ? el.value : ''; runCalc(); };
-        window._chartProj = function(v) { _proj = v; drawLines(); renderPanel(); };
-        window._chartMyTP = function(i) { var el = $('mytp-' + i); _myTP[i] = el ? el.value : ''; drawLines(); runMyTP(); };
+        window._chartProj = function(v) { if (_projLine && _proj === v) _projLine = false; else { _proj = v; _projLine = true; } drawLines(); renderPanel(); };
+        window._chartMyTP = function(i, k) { var el = $('mytp-' + k + '-' + i); _myTP[i][k] = el ? el.value : ''; drawLines(); runMyTP(); runCalc(); };
+        window._chartResetTP = function() { _myTP = _myBase.map(function(r) { return r ? { p: r.p, pct: r.pct } : { p: '', pct: '' }; }); drawLines(); renderPanel(); };
     })();
     </script>
 </body>
