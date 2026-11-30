@@ -800,10 +800,16 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     setPortfolio(prev => ({ ...prev, totalCapital: cap, availableLiquidity: prev.availableLiquidity + (cap - prev.totalCapital) }));
                 }
             }, [user && user.total_capital, portfolioBase.totalCapital]);
-            const portfolio = React.useMemo(() => ({
-                ...portfolioBase,
-                availableLiquidity: portfolioBase.availableLiquidity + realized.total - ((user && user.withdrawals) || 0) + ((user && user.capital_adjustment) || 0)
-            }), [portfolioBase, realized.total, user]);
+            // Capital y liquidez se derivan SIEMPRE del capital del usuario (no de valores por defecto de cargas iniciales)
+            const portfolio = React.useMemo(() => {
+                const cap = (user && parseFloat(user.total_capital)) || portfolioBase.totalCapital;
+                const invested = (portfolioBase.futuresCap || 0) + (portfolioBase.spotCap || 0) + (portfolioBase.dcaCap || 0);
+                return {
+                    ...portfolioBase,
+                    totalCapital: cap,
+                    availableLiquidity: cap - invested + realized.total - ((user && user.withdrawals) || 0) + ((user && user.capital_adjustment) || 0)
+                };
+            }, [portfolioBase, realized.total, user]);
             useEffect(() => {
                 if (!user) return;
                 let cancelled = false;
