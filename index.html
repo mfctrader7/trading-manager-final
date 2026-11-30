@@ -14919,7 +14919,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _emaOn = { 12: false, 25: false, 200: false };
         var _emaCols = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };   // mismos colores que analisis.html
         var _calcVals = {}; var _calcFocus = null;
-        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = [];   // VPRF mensual / anual
+        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = []; var _fibo = false; var _fiboGrade = 'Mayor'; var _fiboRetr = false; var _fiboZZ = true; var _fiboRes = null;   // VPRF mensual / anual
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
@@ -15020,7 +15020,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             });
         }
 
-        function indCount() { return (_emaCross ? 1 : 0) + (_emaOn[12] ? 1 : 0) + (_emaOn[25] ? 1 : 0) + (_emaOn[200] ? 1 : 0) + (_vpOn.m ? 1 : 0) + (_vpOn.a ? 1 : 0); }
+        function indCount() { return (_fibo ? 1 : 0) + (_emaCross ? 1 : 0) + (_emaOn[12] ? 1 : 0) + (_emaOn[25] ? 1 : 0) + (_emaOn[200] ? 1 : 0) + (_vpOn.m ? 1 : 0) + (_vpOn.a ? 1 : 0); }
         function buildEmaBtns() { buildIndMenu(); }
         function buildVpBtns() { buildIndMenu(); }
         function buildIndMenu() {
@@ -15038,7 +15038,16 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     r[1].map(function(v) { return '<option value="' + v + '"' + (_vpHist[k] === v ? ' selected' : '') + '>' + (v ? v + ' anterior' + (v > 1 ? 'es' : '') : 'solo actual') + '</option>'; }).join('') + '</select></label>';
             });
             h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-vpext' + (_vpExt ? ' checked' : '') + '>Extender los anteriores hacia la derecha</label>';
+            h += '<div class="ih">Estructura</div>';
+            h += '<label class="ir"><input type="checkbox" data-fibo' + (_fibo ? ' checked' : '') + '><span class="dot" style="background:#B2B5BE"></span>Fibo simétrico (ruptura del 0)<select data-fibog title="Grado de las ondas (tamaño mínimo según volatilidad)"' + (_fibo ? '' : ' disabled') + '>' +
+                ['Menor', 'Intermedio', 'Mayor'].map(function(g) { return '<option' + (_fiboGrade === g ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>';
+            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-fibor' + (_fiboRetr ? ' checked' : '') + '>Mostrar retrocesos (23.6 · 38.2 · 50 · 61.8 · 78.6)</label>';
+            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-fibozz' + (_fiboZZ ? ' checked' : '') + '>Mostrar ZigZag de las ondas</label>';
             menu.innerHTML = h;
+            menu.querySelectorAll('input[data-fibo]').forEach(function(el) { el.onchange = function() { _fibo = el.checked; buildIndMenu(); renderChart(); }; });
+            menu.querySelectorAll('select[data-fibog]').forEach(function(el) { el.onchange = function() { _fiboGrade = el.value; renderChart(); }; });
+            menu.querySelectorAll('input[data-fibor]').forEach(function(el) { el.onchange = function() { _fiboRetr = el.checked; renderChart(); }; });
+            menu.querySelectorAll('input[data-fibozz]').forEach(function(el) { el.onchange = function() { _fiboZZ = el.checked; renderChart(); }; });
             menu.querySelectorAll('input[data-ema]').forEach(function(el) { el.onchange = function() { _emaOn[+el.dataset.ema] = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('input[data-cross]').forEach(function(el) { el.onchange = function() { _emaCross = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('input[data-vp]').forEach(function(el) { el.onchange = function() { _vpOn[el.dataset.vp] = el.checked; buildIndMenu(); renderChart(); }; });
@@ -15135,6 +15144,119 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 });
             } };
             var view = { zOrder: function() { return 'top'; }, renderer: function() { return renderer; } };
+            return { attached: function(p) { ch = p.chart; sr = p.series; }, detached: function() {}, paneViews: function() { return [view]; }, updateAllViews: function() {} };
+        }
+
+        // ---- Fibo simétrico (modo Estructura): mismo motor que tu Pine v1.8 (ZigZag por volatilidad, ruptura del 0 por cierre, 1 fijo tras retroceso mínimo) ----
+        function calcFibo(candles, grade) {
+            var mult = grade === 'Menor' ? 3 : grade === 'Intermedio' ? 5 : 8, volLen = 100, minRetr = 23.6, n = candles.length;
+            if (n < volLen + 20) return null;
+            var zDir = 0, zHi = null, zHiB = null, zLo = null, zLoB = null, zClHi = null, zClLo = null, zCnt = null, zCntB = null;
+            var zzP = [], zzB = [], zzC = [];
+            var push = function(p, b, c) { zzP.push(p); zzB.push(b); zzC.push(c); if (zzP.length > 60) { zzP.shift(); zzB.shift(); zzC.shift(); } };
+            var avg = null, sumTr = 0, lkB0 = null, lkP1 = null, lkB1 = null, out = null;
+            for (var i = 0; i < n; i++) {
+                var c = candles[i], prevC = i > 0 ? candles[i - 1].close : c.open;
+                var tr = Math.log(Math.max(c.high, prevC) / Math.min(c.low, prevC));
+                if (i < volLen - 1) { sumTr += tr; avg = null; }
+                else if (i === volLen - 1) { sumTr += tr; avg = sumTr / volLen; }
+                else avg = (avg * (volLen - 1) + tr) / volLen;
+                var thr = mult * (avg === null ? tr : avg), upF = Math.exp(thr), dnF = Math.exp(-thr);
+                var hi = c.high, lo = c.low, cl = c.close, tm = c.time;
+                if (zDir === 0) {
+                    if (zHi === null || hi > zHi) { zHi = hi; zHiB = tm; }
+                    if (zLo === null || lo < zLo) { zLo = lo; zLoB = tm; }
+                    if (zHi >= zLo * upF && zLoB <= zHiB) { push(zLo, zLoB, zLo); zDir = 1; zClHi = cl; }
+                    else if (zLo <= zHi * dnF && zHiB <= zLoB) { push(zHi, zHiB, zHi); zDir = -1; zClLo = cl; }
+                } else if (zDir === 1) {
+                    zClHi = Math.max(zClHi === null ? cl : zClHi, cl);
+                    if (hi > zHi) { zHi = hi; zHiB = tm; zCnt = null; zCntB = null; }
+                    else {
+                        if (zCnt === null || lo < zCnt) { zCnt = lo; zCntB = tm; }
+                        if (zCnt <= zHi * dnF) { push(zHi, zHiB, zClHi); zDir = -1; zLo = zCnt; zLoB = zCntB; zClLo = cl; zCnt = null; zCntB = null; }
+                    }
+                } else {
+                    zClLo = Math.min(zClLo === null ? cl : zClLo, cl);
+                    if (lo < zLo) { zLo = lo; zLoB = tm; zCnt = null; zCntB = null; }
+                    else {
+                        if (zCnt === null || hi > zCnt) { zCnt = hi; zCntB = tm; }
+                        if (zCnt >= zLo * upF) { push(zLo, zLoB, zClLo); zDir = 1; zHi = zCnt; zHiB = zCntB; zClHi = cl; zCnt = null; zCntB = null; }
+                    }
+                }
+                var nZ = zzP.length, dP = zDir === 1 ? zHi : zDir === -1 ? zLo : null, dB = zDir === 1 ? zHiB : zDir === -1 ? zLoB : null, dC = zDir === 1 ? zClHi : zDir === -1 ? zClLo : null;
+                var nAll = nZ + (zDir !== 0 && nZ > 0 ? 1 : 0);
+                var pt = function(j) { return j < zzP.length ? zzP[j] : dP; }, pb = function(j) { return j < zzB.length ? zzB[j] : dB; }, pc = function(j) { return j < zzC.length ? zzC[j] : dC; };
+                var vig = null;
+                if (nAll >= 3) { for (var j = nAll - 1; j >= 2; j--) { var pj = pt(j), pa = pt(j - 1), pp = pt(j - 2), up = pj > pa, ref = pc(j); if (up ? ref > pp : ref < pp) { vig = j; break; } } }
+                if (vig === null && nAll >= 2) vig = nAll - 1;
+                var p0 = null, p1 = null, b0 = null, b1 = null, cp1 = null, cb1 = null, oneBroken = false;
+                if (vig !== null) { p0 = pt(vig - 1); b0 = pb(vig - 1); p1 = pt(vig); b1 = pb(vig); }
+                cp1 = p1; cb1 = b1;
+                if (p0 !== null && p1 !== null && p0 !== p1) {
+                    var goingUp = p1 > p0;
+                    if (lkB0 === null || b0 !== lkB0) { lkB0 = b0; lkP1 = null; lkB1 = null; }
+                    if (lkP1 === null) { if ((p1 - cl) / (p1 - p0) >= minRetr / 100) { lkP1 = p1; lkB1 = b1; } }
+                    else {
+                        var beyond = goingUp ? p1 > lkP1 : p1 < lkP1;
+                        if (beyond) {
+                            if ((p1 - cl) / (p1 - p0) >= minRetr / 100) { lkP1 = p1; lkB1 = b1; }
+                            else { oneBroken = true; p1 = lkP1; b1 = lkB1; }
+                        }
+                    }
+                }
+                if (i === n - 1) {
+                    var pts = []; for (var q = 0; q < nAll; q++) pts.push({ p: pt(q), b: pb(q) });
+                    out = { ready: p0 !== null && p1 !== null && p0 !== p1, p0: p0, p1: p1, b0: b0, b1: b1, cp1: cp1, cb1: cb1, oneBroken: oneBroken, lkP1: lkP1, vig: vig, nAll: nAll, pts: pts, zCnt: zCnt, zCntB: zCntB,
+                            upPct: (upF - 1) * 100, dnPct: (1 - dnF) * 100, close: cl };
+                }
+            }
+            if (out && out.ready) { out.bearish = out.p0 > out.p1; out.rng = out.p1 - out.p0; }
+            return out;
+        }
+        function makeFiboPrimitive(fb) {
+            var ch = null, sr = null;
+            var LV = [1.25, 1.5, 1.618], RET = [0.236, 0.382, 0.5, 0.618, 0.786];
+            var renderer = { draw: function(target) {
+                if (!ch || !sr || !fb || !fb.ready) return;
+                target.useMediaCoordinateSpace(function(scope) {
+                    var ctx = scope.context, ts = ch.timeScale(), nL = _lastCandles.length - 1, times = _lastCandles.map(function(k) { return k.time; });
+                    var xa = ts.logicalToCoordinate(nL), xb = ts.logicalToCoordinate(Math.max(0, nL - 100));
+                    if (xa == null || xb == null || nL < 2) return;
+                    var sp = (xa - xb) / Math.max(1, Math.min(100, nL)), W = scope.mediaSize.width;
+                    var xAt = function(l) { return xa - (nL - l) * sp; };
+                    var idxOf = function(t) { var lo = 0, hi = times.length - 1, r = 0; while (lo <= hi) { var m = (lo + hi) >> 1; if (times[m] <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; };
+                    var X = function(t) { return xAt(idxOf(t)); };
+                    var yy = function(p) { return sr.priceToCoordinate(p); };
+                    var bear = fb.bearish, cUp = '#089981', cDn = '#F23645', cMain = bear ? cDn : cUp, cMir = bear ? cUp : cDn, cBase = '#B2B5BE', cR = '#787B86';
+                    var line = function(x1, p1, x2, p2, col, w, dash, alpha) {
+                        var ya = yy(p1), yb = yy(p2); if (ya == null || yb == null) return;
+                        ctx.globalAlpha = alpha == null ? 1 : alpha; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash || []);
+                        ctx.beginPath(); ctx.moveTo(x1, ya); ctx.lineTo(x2, yb); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+                    };
+                    if (_fiboZZ) {
+                        var pts = fb.pts, vig = fb.vig;
+                        if (vig >= 2) line(X(pts[vig - 2].b), pts[vig - 2].p, X(pts[vig - 1].b), pts[vig - 1].p, '#787B86', 1, null, 0.6);
+                        line(X(fb.b0), fb.p0, X(fb.cb1), fb.cp1, bear ? cDn : cUp, 1.5, null, 0.9);
+                        for (var i = vig + 1; i < fb.nAll; i++) line(X(pts[i - 1].b), pts[i - 1].p, X(pts[i].b), pts[i].p, '#FFB74D', 1, [2, 3], 0.9);
+                        if (fb.zCnt != null && fb.zCntB != null && fb.nAll >= 1 && fb.zCntB > pts[fb.nAll - 1].b) line(X(pts[fb.nAll - 1].b), pts[fb.nAll - 1].p, X(fb.zCntB), fb.zCnt, '#FFB74D', 1, [2, 3], 0.9);
+                    }
+                    var x0 = X(fb.b0), xR = xAt(nL + 6);
+                    var price = function(l) { return fb.p0 + fb.rng * l; };
+                    var lvl = function(l, name, col, w, dash, alpha) {
+                        var p = price(l), y = yy(p); if (y == null) return;
+                        line(x0, p, xR, p, col, w, dash, alpha);
+                        var txt = name + '  ' + fmtP(p); ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8, lx = Math.min(xR + 4, W - tw - 2);
+                        ctx.globalAlpha = 0.85; ctx.fillStyle = '#1a1d29'; ctx.fillRect(lx, y - 8, tw, 16); ctx.globalAlpha = 1;
+                        ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx, y - 8, tw, 16);
+                        ctx.fillStyle = col; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
+                    };
+                    if (_fiboRetr) RET.forEach(function(r) { lvl(1 - r, 'R ' + (r * 100).toFixed(1).replace(/\.0$/, '') + '%', cR, 1, null, 0.7); });
+                    lvl(0, '0', cBase, 1, null, 1); lvl(1, '1', cBase, 1, null, 1);
+                    LV.forEach(function(l) { lvl(l, (bear ? '▼ ' : '▲ ') + l, cMain, 1, null, 1); });
+                    LV.forEach(function(l) { lvl(1 - l, (bear ? '▲ ' : '▼ ') + (1 - l).toFixed(3).replace(/0+$/, '').replace(/\.$/, ''), cMir, 1, null, 1); });
+                });
+            } };
+            var view = { zOrder: function() { return 'normal'; }, renderer: function() { return renderer; } };
             return { attached: function(p) { ch = p.chart; sr = p.series; }, detached: function() {}, paneViews: function() { return [view]; }, updateAllViews: function() {} };
         }
 
@@ -15440,10 +15562,12 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     l.setData(candles.map(function(c, i) { return { time: c.time, value: e[i] }; }));
                 });
                 drawOverlays();
+                _fiboRes = null;
+                if (_fibo) { try { _fiboRes = calcFibo(candles, _fiboGrade); if (_fiboRes && _fiboRes.ready) _series.attachPrimitive(makeFiboPrimitive(_fiboRes)); } catch (e) { console.warn('fibo', e); } }
                 _crossList = [];
                 if (_emaCross) { _crossList = calcCrosses(candles); try { _series.attachPrimitive(makeCrossPrimitive(_crossList)); } catch (e) { console.warn('cruces', e); } }
                 _chart.timeScale().fitContent();
-                if (_vpOn.m || _vpOn.a) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(125 / Math.max(0.3, sp0))) }); } }
+                if (_vpOn.m || _vpOn.a || _fibo) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(150 / Math.max(0.3, sp0)) + 6) }); } }
                 attachVPs(_series);
                 _ro = new ResizeObserver(function() {
                     if (_chart) _chart.applyOptions({ width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80 });
@@ -15594,6 +15718,21 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             } else {
                 h += '<div class="pt">' + _currentSymbol + '</div><div class="ps">Modo libre · elige Futuros o Spot arriba para ver tus operaciones</div>';
                 if (px) h += '<div class="big">' + fmtP(px) + '</div>';
+            }
+            if (_fibo) {
+                h += '<div class="sec"><div class="sh">Fibo simétrico · Estructura · ' + _fiboGrade + ' · ' + _currentInterval.toUpperCase() + '</div>';
+                var fb = _fiboRes;
+                if (!fb || !fb.ready) h += '<div class="ps">Esperando estructura…</div>';
+                else {
+                    var retrNow = (fb.p1 - fb.close) / fb.rng * 100, extNow = (fb.close - fb.p0) / fb.rng;
+                    h += kv('Impulso', fb.bearish ? '<span class="neg">bajista ▼</span>' : '<span class="pos">alcista ▲</span>');
+                    h += kv('0 (origen)', fmtP(fb.p0)) + kv('1 (final)', fmtP(fb.p1));
+                    h += kv(fb.oneBroken ? 'Extensión actual' : 'Retroceso actual', fb.oneBroken ? extNow.toFixed(3) : retrNow.toFixed(1) + '%');
+                    h += kv('Estado del 1', fb.lkP1 == null ? 'formándose (sigue al precio)' : fb.oneBroken ? '<span class="' + (fb.bearish ? 'neg' : 'pos') + '">ROTO · objetivos activos</span>' : 'fijo');
+                    h += kv('Invalidación', (fb.bearish ? 'por encima de ' : 'por debajo de ') + fmtP(fb.p0), 'warn');
+                    h += kv('Onda mínima', '▲ +' + fb.upPct.toFixed(1) + '%  ▼ −' + fb.dnPct.toFixed(1) + '%');
+                }
+                h += '</div>';
             }
             h += '<div class="sec"><div class="sh">Momento · RSI 14 y Estocástico 14,3,3</div>';
             if (!_mtf) h += '<div class="ps">Calculando…</div>';
