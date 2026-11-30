@@ -12510,6 +12510,17 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                             if (!op.pepp || !op.totalUnits) return a;
                             return a + op.pepp * x * op.totalUnits; // movimiento a favor (LONG sube / SHORT baja)
                         }, 0);
+                        // TPs configurados (pendientes) y objetivo ATH del activo
+                        const tpTotal = allOperationTPs.reduce((a, t) => a + (t.projected_profit || 0), 0);
+                        const tpOps = new Set(allOperationTPs.filter(t => (t.projected_profit || 0) !== 0).map(t => t.operation_id)).size;
+                        let athTotal = 0, athOps = 0;
+                        allOps.forEach(op => {
+                            const as = assets.find(x => x.symbol === (op.crypto || '').toUpperCase());
+                            const ath = as && parseFloat(as.ath);
+                            if (!ath || !op.pepp || !op.totalUnits) return;
+                            const g = op.type === 'SHORT' ? 0 : (ath - op.pepp) * op.totalUnits;
+                            if (g > 0) { athTotal += g; athOps++; }
+                        });
                         const rz = realized;
                         const liq = portfolio.availableLiquidity;
                         const pf = rz.lossSum < 0 ? rz.winSum / Math.abs(rz.lossSum) : null;
@@ -12540,14 +12551,14 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                     )
                                 ),
                                 React.createElement('div', { style: card('1 1 220px') },
-                                    React.createElement('div', { style: lbl }, 'Liquidez'),
+                                    React.createElement('div', { style: lbl }, 'Liquidez disponible'),
                                     React.createElement('div', { style: { ...styles.metricValue, color: liq >= 0 ? G : R } }, fmt(liq)),
                                     React.createElement('div', { style: styles.metricSubtext }, 'Disponible para operar')
                                 ),
                                 React.createElement('div', { style: card('1 1 220px') },
-                                    React.createElement('div', { style: lbl }, 'Stop Danger'),
+                                    React.createElement('div', { style: lbl }, 'Cobertura de liquidación'),
                                     React.createElement('div', { style: { ...styles.metricValue, color: Y } }, fmt(stopDangerTotal)),
-                                    React.createElement('div', { style: styles.metricSubtext }, 'Capital necesario para 0 riesgo')
+                                    React.createElement('div', { style: styles.metricSubtext }, 'Capital adicional para liquidación cero')
                                 )
                             ),
                             // FILA 2
@@ -12580,12 +12591,16 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                             React.createElement('div', { style: styles.metricSubtext }, uCount + ' de ' + allOps.length + ' operaciones'))
                                 ),
                                 React.createElement('div', { style: card('1 1 240px') },
-                                    React.createElement('div', { style: lbl }, 'Proyección sobre PEPP'),
-                                    [0.05, 0.10, 0.20].map(x => React.createElement('div', { key: x, style: { display: 'flex', justifyContent: 'space-between', padding: '0.28rem 0', borderBottom: '1px solid rgba(255,255,255,0.05)' } },
-                                        React.createElement('span', { style: { color: '#A8B2C1' } }, '+' + (x * 100) + '%'),
-                                        React.createElement('span', { style: { color: G, fontWeight: 600 } }, '+' + fmt(proj(x)))
+                                    React.createElement('div', { style: lbl }, 'Escenarios de ganancia'),
+                                    [
+                                        ['+5%', proj(0.05)], ['+10%', proj(0.10)], ['+20%', proj(0.20)],
+                                        ['Mis TP', tpTotal, tpOps + ' de ' + allOps.length + ' op.'],
+                                        ['Hasta ATH', athTotal, athOps + ' de ' + allOps.length + ' op.']
+                                    ].map(r => React.createElement('div', { key: r[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '0.2rem 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.85rem' } },
+                                        React.createElement('span', { style: { color: '#A8B2C1' } }, r[0], r[2] && React.createElement('span', { style: { color: '#6b7280', fontSize: '0.68rem', marginLeft: '0.4rem' } }, r[2])),
+                                        React.createElement('span', { style: { color: G, fontWeight: 600 } }, '+' + fmt(r[1]))
                                     )),
-                                    React.createElement('div', { style: styles.metricSubtext }, 'Si el precio de cada operación sube ese % desde su PEPP')
+                                    React.createElement('div', { style: { ...styles.metricSubtext, fontSize: '0.68rem', marginTop: '0.4rem' } }, 'Futuros + spot · detalle de TPs en Análisis Visual')
                                 )
                             ),
                             showRealized && React.createElement('div', { onClick: () => setShowRealized(false), style: { position: 'fixed', inset: 0, background: 'rgba(10,12,20,0.75)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' } },
