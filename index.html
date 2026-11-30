@@ -14919,7 +14919,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _emaOn = { 12: false, 25: false, 200: false };
         var _emaCols = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };   // mismos colores que analisis.html
         var _calcVals = {}; var _calcFocus = null;
-        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = []; var _fibo = false; var _fiboGrade = 'Mayor'; var _fiboRetr = false; var _fiboZZ = true; var _fiboRes = null;   // VPRF mensual / anual
+        var _vpOn = { m: false, a: false }; var _vpHist = { m: 0, a: 0 }; var _vpExt = false; var _cg = null; var _emaCross = false; var _crossList = []; var _grid = true; var _crossMode = 'both'; var _fibo = false; var _fiboGrade = 'Mayor'; var _fiboRetr = false; var _fiboZZ = true; var _fiboRes = null;   // VPRF mensual / anual
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
@@ -15030,7 +15030,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             btn.className = 'cb' + (n ? ' on' : '');
             var h = '<div class="ih">Medias</div>';
             [12, 25, 200].forEach(function(k) { h += '<label class="ir"><input type="checkbox" data-ema="' + k + '"' + (_emaOn[k] ? ' checked' : '') + '><span class="dot" style="background:' + _emaCols[k] + '"></span>EMA ' + k + '</label>'; });
-            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-cross' + (_emaCross ? ' checked' : '') + '>Mostrar cruces EMA 12 / 25 (sin dibujar las medias)</label>';
+            h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-cross' + (_emaCross ? ' checked' : '') + '>Mostrar cruces EMA 12 / 25<select data-crossm style="margin-left:auto;"' + (_emaCross ? '' : ' disabled') + '><option value="both"' + (_crossMode === 'both' ? ' selected' : '') + '>líneas y círculos</option><option value="circles"' + (_crossMode === 'circles' ? ' selected' : '') + '>solo círculos</option></select></label>';
             h += '<div class="ih">Volumen</div>';
             [['m', [0, 1, 3, 6]], ['a', [0, 1, 3, 6, 12]]].forEach(function(r) {
                 var k = r[0], cfg = VP_CFG[k];
@@ -15038,17 +15038,21 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     r[1].map(function(v) { return '<option value="' + v + '"' + (_vpHist[k] === v ? ' selected' : '') + '>' + (v ? v + ' anterior' + (v > 1 ? 'es' : '') : 'solo actual') + '</option>'; }).join('') + '</select></label>';
             });
             h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-vpext' + (_vpExt ? ' checked' : '') + '>Extender los anteriores hacia la derecha</label>';
+            h += '<div class="ih">Vista</div>';
+            h += '<label class="ir"><input type="checkbox" data-grid' + (_grid ? ' checked' : '') + '>Cuadrícula del gráfico</label>';
             h += '<div class="ih">Estructura</div>';
             h += '<label class="ir"><input type="checkbox" data-fibo' + (_fibo ? ' checked' : '') + '><span class="dot" style="background:#B2B5BE"></span>Fibo simétrico (ruptura del 0)<select data-fibog title="Grado de las ondas (tamaño mínimo según volatilidad)"' + (_fibo ? '' : ' disabled') + '>' +
                 ['Menor', 'Intermedio', 'Mayor'].map(function(g) { return '<option' + (_fiboGrade === g ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>';
             h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-fibor' + (_fiboRetr ? ' checked' : '') + '>Mostrar retrocesos (23.6 · 38.2 · 50 · 61.8 · 78.6)</label>';
             h += '<label class="ir" style="margin-left:1.5rem;color:#A8B2C1;font-size:0.8rem;"><input type="checkbox" data-fibozz' + (_fiboZZ ? ' checked' : '') + '>Mostrar ZigZag de las ondas</label>';
             menu.innerHTML = h;
+            menu.querySelectorAll('input[data-grid]').forEach(function(el) { el.onchange = function() { _grid = el.checked; if (_chart) _chart.applyOptions({ grid: { vertLines: { visible: _grid }, horzLines: { visible: _grid } } }); }; });
             menu.querySelectorAll('input[data-fibo]').forEach(function(el) { el.onchange = function() { _fibo = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('select[data-fibog]').forEach(function(el) { el.onchange = function() { _fiboGrade = el.value; renderChart(); }; });
             menu.querySelectorAll('input[data-fibor]').forEach(function(el) { el.onchange = function() { _fiboRetr = el.checked; renderChart(); }; });
             menu.querySelectorAll('input[data-fibozz]').forEach(function(el) { el.onchange = function() { _fiboZZ = el.checked; renderChart(); }; });
             menu.querySelectorAll('input[data-ema]').forEach(function(el) { el.onchange = function() { _emaOn[+el.dataset.ema] = el.checked; buildIndMenu(); renderChart(); }; });
+            menu.querySelectorAll('select[data-crossm]').forEach(function(el) { el.onchange = function() { _crossMode = el.value; renderChart(); }; });
             menu.querySelectorAll('input[data-cross]').forEach(function(el) { el.onchange = function() { _emaCross = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('input[data-vp]').forEach(function(el) { el.onchange = function() { _vpOn[el.dataset.vp] = el.checked; buildIndMenu(); renderChart(); }; });
             menu.querySelectorAll('select[data-vph]').forEach(function(el) { el.onchange = function() { _vpHist[el.dataset.vph] = +el.value; renderChart(); }; });
@@ -15136,7 +15140,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                         var x = xa - (nL - c.i) * sp; if (x < -10 || x > W + 10) return;
                         var col = c.bull ? '#00c9a7' : '#ff4d6a';
                         ctx.strokeStyle = col; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([]);
-                        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+                        if (_crossMode !== 'circles') { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
                         var y = sr.priceToCoordinate(c.price);
                         if (y != null) { ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 0.18; ctx.fillStyle = col; ctx.fill(); }
                         ctx.globalAlpha = 1;
@@ -15543,7 +15547,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 _chart = LightweightCharts.createChart(container, {
                     width: container.clientWidth, height: container.clientHeight || window.innerHeight - 80,
                     layout: { background: { color: '#1a1d29' }, textColor: '#A8B2C1' },
-                    grid: { vertLines: { color: '#2a2d3e' }, horzLines: { color: '#2a2d3e' } },
+                    grid: { vertLines: { color: '#2a2d3e', visible: _grid }, horzLines: { color: '#2a2d3e', visible: _grid } },
                     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
                     rightPriceScale: { borderColor: '#3a3f52' },
                     timeScale: { borderColor: '#3a3f52', timeVisible: true, secondsVisible: false },
