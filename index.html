@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trading Manager Pro - AriParFue</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1d29'/%3E%3Crect x='11' y='38' width='9' height='15' rx='2' fill='%237C9DD4'/%3E%3Crect x='24' y='30' width='9' height='23' rx='2' fill='%237C9DD4'/%3E%3Crect x='37' y='34' width='9' height='19' rx='2' fill='%237C9DD4'/%3E%3Cpath d='M9 34 L24 24 L35 29 L53 12' fill='none' stroke='%2300c9a7' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M44 11 L54 11 L54 21' fill='none' stroke='%2300c9a7' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
@@ -15569,6 +15570,14 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             });
             o.closePrice = cu > 0 ? cp / cu : (o.tps.length ? parseFloat(o.tps[o.tps.length - 1].price) : 0);
             o.liquidated = /liquid/i.test(o.notes);
+            // Margen implícito: en margen aislado la pérdida realizada no puede superar el margen total de la posición.
+            // Si perdiste más que el margen de tus entradas, hubo margen adicional (en una liquidación, pérdida = margen total).
+            o.extraMargin = 0;
+            if (o.pnl < 0 && -o.pnl > sm * 1.01) o.extraMargin = -o.pnl - sm;
+            o.totalMargin = sm + o.extraMargin;
+            o.liqEntries = o.liq;
+            if (o.extraMargin > 0 && su > 0) o.liq = short ? o.pepp + o.totalMargin / su : o.pepp - o.totalMargin / su;
+            o.effLevReal = o.totalMargin > 0 ? se / o.totalMargin : o.effLev;
             o.days = o.closeTs && o.t0 ? (o.closeTs - o.t0) / 86400 : 0;
         }
         async function loadClosed() {
@@ -15645,7 +15654,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             if (!list.length) { var n = document.createElement('span'); n.style.cssText = 'color:#A8B2C1;font-size:0.8rem;align-self:center;'; n.textContent = 'Sin operaciones en este filtro'; c.appendChild(n); }
         }
         function selectClosed(o) {
-            _sel = { id: o.id, crypto: o.crypto, type: o.type, operationType: o.kind === 'spot' ? 'spot' : 'futuros', leverage: o.leverage, ownCapital: o.sumMargin, additionalMargin: 0, marginDeleverage: 0, totalInvestment: o.sumExec, pepp: o.pepp, totalUnits: o.units, closed: true, j: o };
+            _sel = { id: o.id, crypto: o.crypto, type: o.type, operationType: o.kind === 'spot' ? 'spot' : 'futuros', leverage: o.leverage, ownCapital: o.sumMargin, additionalMargin: 0, marginDeleverage: o.extraMargin || 0, totalInvestment: o.sumExec, pepp: o.pepp, totalUnits: o.units, closed: true, j: o };
             _selData = { entries: o.entries, tps: [] };
             _myTP = [0, 1, 2].map(function() { return { p: '', pct: '' }; }); _myBase = [null, null, null];
             _currentSymbol = o.crypto;
@@ -15687,17 +15696,24 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         };
         function renderClosedPanel(p, op) {
             var j = op.j, short = op.type === 'SHORT', h = '';
-            var pct = j.sumMargin > 0 ? j.pnl / j.sumMargin * 100 : 0;
+            var pct = (j.totalMargin || j.sumMargin) > 0 ? j.pnl / (j.totalMargin || j.sumMargin) * 100 : 0;
             h += '<div class="pt">' + op.crypto + ' <span style="font-size:0.8rem;color:#A8B2C1;">' + (short ? 'SHORT' : 'LONG') + (j.kind === 'spot' ? ' · SPOT' : '') + '</span>' + (j.liquidated ? ' <span style="font-size:0.7rem;background:rgba(255,77,106,.15);color:#ff4d6a;border-radius:5px;padding:2px 7px;margin-left:4px;">LIQUIDADA</span>' : '') + '</div>';
             h += '<div class="ps">Operación cerrada · ' + fmtD(j.t0) + ' → ' + fmtD(j.closeTs) + '</div>';
-            h += '<div class="big ' + (j.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(j.pnl, true) + '</div><div class="ps">' + fmtPct(pct, true) + ' sobre el margen invertido</div>';
+            h += '<div class="big ' + (j.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(j.pnl, true) + '</div><div class="ps">' + fmtPct(pct, true) + (j.extraMargin > 0 ? ' sobre el margen total (incluye el adicional)' : ' sobre el margen invertido') + '</div>';
             h += '<div class="sec"><div class="sh">Resumen</div>';
             h += kv('Duración', j.days >= 1 ? j.days.toFixed(1) + ' días' : (j.days * 24).toFixed(1) + ' horas');
             h += kv('Entradas (promedios)', String(j.steps.length));
-            h += kv('Margen total', fmtU(j.sumMargin));
-            h += kv('Apalancamiento efectivo final', j.effLev.toFixed(2) + 'x', j.effLev >= 5 ? 'warn' : '');
+            h += kv(j.extraMargin > 0 ? 'Margen de tus entradas' : 'Margen total', fmtU(j.sumMargin));
+            h += kv('Apalancamiento de tus entradas', j.effLev.toFixed(2) + 'x', j.effLev >= 5 ? 'warn' : '');
+            if (j.extraMargin > 0) {
+                h += kv('Margen adicional (estimado)', '<span class="warn">+' + fmtU(j.extraMargin) + '</span>');
+                h += kv('Margen total real', fmtU(j.totalMargin));
+                h += kv('Apalancamiento real con ese margen', j.effLevReal.toFixed(2) + 'x');
+            }
             h += kv('PEPP final', fmtP(j.pepp));
-            if (j.liq) h += kv('Liquidación estimada', fmtP(j.liq));
+            if (j.extraMargin > 0 && j.liqEntries) h += kv('Liquidación solo con tus entradas', fmtP(j.liqEntries));
+            if (j.liq) h += kv(j.extraMargin > 0 ? 'Liquidación con el margen adicional' : 'Liquidación estimada', fmtP(j.liq));
+            if (j.extraMargin > 0 && j.liqEntries && j.liq) h += kv('El margen adicional movió la liquidación', '<span class="pos">' + fmtPct((j.liq / j.liqEntries - 1) * 100, true) + '</span>');
             h += kv('Precio de cierre', fmtP(j.closePrice));
             // recorrido del mercado durante la operación (velas visibles)
             if (_lastCandles.length) {
@@ -15716,7 +15732,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 h += '<tr><td>' + (i + 1) + '</td><td>' + fmtD(st.ts) + '</td><td>' + fmtP(st.price) + '</td><td>' + fmtU(st.margin) + '</td><td>' + st.lev.toFixed(1) + 'x</td><td>' + (dist == null ? '—' : fmtPct(dist, true)) + '</td></tr>';
             });
             h += '<tr><td colspan="6" style="text-align:left;color:#A8B2C1;">Cierre: ' + fmtD(j.closeTs) + ' · ' + fmtP(j.closePrice) + ' · <span class="' + (j.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(j.pnl, true) + '</span></td></tr></table>';
-            h += '<div class="ps" style="margin-top:0.5rem;">En el gráfico: línea azul escalonada = PEPP, rosa = liquidación estimada tras cada entrada. Las flechas amarillas son tus entradas.</div></div>';
+            h += '<div class="ps" style="margin-top:0.5rem;">En el gráfico: línea azul escalonada = PEPP; rosa escalonada = liquidación según el margen de tus entradas; línea rosa fija LIQ = liquidación con el margen total' + (j.extraMargin > 0 ? ' (incluye el margen adicional estimado: la pérdida realizada no puede superar el margen de la posición)' : '') + '. Las flechas amarillas son tus entradas.</div></div>';
             h += '<div class="sec"><div class="sh">Mis conclusiones</div><textarea id="jr-note" rows="5" placeholder="¿Qué pasó? ¿Qué harías distinto?" oninput="if(window._chartDraft)window._chartDraft(this.value)" style="width:100%;box-sizing:border-box;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:8px;padding:0.5rem;font-size:0.82rem;resize:vertical;"></textarea>';
             h += '<div style="display:flex;align-items:center;gap:0.6rem;margin-top:0.4rem;"><button class="cb" onclick="window._chartSaveNote()">Guardar nota</button><span id="jr-status" style="font-size:0.75rem;"></span></div></div>';
             p.innerHTML = h;
