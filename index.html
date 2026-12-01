@@ -8739,7 +8739,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 // Register setCurrentView so the overlay close button can call it
                 window._reactSetView = setCurrentView;
                 // Datos para el panel del gráfico (solo lectura; el overlay vive fuera de React)
-                window._chartOps = { futuros: operations, spot: spotOperations, prices: livePrices, assets: assets, db: supabaseClient };
+                window._chartOps = { futuros: operations, spot: spotOperations, prices: livePrices, assets: assets, db: supabaseClient, uid: getCurrentUserId() };
                 // Open the chart overlay (outside React)
                 if (typeof window.openChart === 'function') {
                     window.openChart(allSymbols, chartSymbol, chartInterval);
@@ -13014,7 +13014,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                                     React.createElement('th', { style: styles.th }, 'Tipo'),
                                                     React.createElement('th', { style: styles.th }, 'Operación'),
                                                     React.createElement('th', { style: styles.th }, 'Capital'),
-                                                    React.createElement('th', { style: styles.th }, 'Total'),
+                                                    React.createElement('th', { style: styles.th }, 'Valor actual'),
                                                     React.createElement('th', { style: { ...styles.th, color: '#7C9DD4' } }, '💰 Precio Vivo'),
                                                     React.createElement('th', { style: { ...styles.th, color: '#F4D896' } }, '📍 PEPP'),
                                                     React.createElement('th', { style: { ...styles.th, color: '#88D498' } }, '📊 P&L Vivo'),
@@ -13030,12 +13030,15 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                                         const pnl = (lp - op.pepp) * op.totalUnits * (op.type === 'SHORT' ? -1 : 1);
                                                         return spotPnlFilter === 'gain' ? pnl >= 0 : pnl < 0;
                                                     });
-                                                    let sCap=0, sTot=0, sPnl=0;
+                                                    const f2 = (v) => (parseFloat(v) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' US$';
+                                                    const fu = (u) => (parseFloat(u) || 0).toLocaleString('es-ES', { maximumFractionDigits: u >= 1000 ? 2 : u >= 1 ? 4 : 6 });
+                                                    let sCap=0, sTot=0, sPnl=0, sVal=0, sValN=0;
                                                     fSpot.forEach(op => {
                                                         const lp = livePrices[op.crypto.toUpperCase()];
                                                         const cap = (op.ownCapital||0)+(op.additionalMargin||0);
                                                         const pos = op.totalInvestment||op.totalExecuted||cap;
                                                         sCap += cap; sTot += pos;
+                                                        if (lp && op.totalUnits) { sVal += lp * op.totalUnits; sValN++; }
                                                         if (lp && op.pepp && op.totalUnits) sPnl += (lp-op.pepp)*op.totalUnits*(op.type==='SHORT'?-1:1);
                                                     });
                                                     const sPnlCol = sPnl >= 0 ? '#88D498' : '#E89BA5';
@@ -13057,12 +13060,15 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                                         React.createElement('td', { style: styles.td },
                                                             React.createElement('span', { style: styles.operationTypeBadge }, 'SPOT')
                                                         ),
-                                                        React.createElement('td', { style: styles.td }, 
-                                                            formatCurrency(operation.ownCapital + operation.additionalMargin)
+                                                        React.createElement('td', { style: styles.td },
+                                                            f2((operation.ownCapital || 0) + (operation.additionalMargin || 0)),
+                                                            operation.totalUnits ? React.createElement('div', { style: { color: '#A8B2C1', fontSize: '0.72rem', marginTop: '0.15rem' } }, fu(operation.totalUnits) + ' ' + operation.crypto) : null
                                                         ),
-                                                        React.createElement('td', { style: styles.td }, 
-                                                            formatCurrency(operation.totalInvestment + operation.additionalMargin)
-                                                        ),
+                                                        (() => {
+                                                            const lpv = livePrices[operation.crypto.toUpperCase()];
+                                                            if (!lpv || !operation.totalUnits) return React.createElement('td', { style: { ...styles.td, color: '#A8B2C1', fontSize: '0.8rem' } }, '—');
+                                                            return React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#E8ECEF' } }, f2(lpv * operation.totalUnits));
+                                                        })(),
                                                         // PRECIO VIVO SPOT
                                                         (() => {
                                                             const livePrice = livePrices[operation.crypto.toUpperCase()];
@@ -13120,11 +13126,11 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                                         // TOTALS ROW SPOT
                                                         React.createElement('tr', { key: 'spot-total', style: { background: 'rgba(136,212,152,0.06)', borderTop: '2px solid rgba(136,212,152,0.25)' } },
                                                             React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#88D498', fontSize: '0.78rem' }, colSpan: 3 }, 'TOTAL (' + fSpot.length + ' ops)'),
-                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#E8ECEF', fontFamily: 'monospace', fontSize: '0.78rem' } }, formatCurrency(sCap)),
-                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#E8ECEF', fontFamily: 'monospace', fontSize: '0.78rem' } }, formatCurrency(sTot)),
+                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#E8ECEF', fontFamily: 'monospace', fontSize: '0.78rem' } }, f2(sCap)),
+                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: '#E8ECEF', fontFamily: 'monospace', fontSize: '0.78rem' } }, sValN ? f2(sVal) : '—'),
                                                             React.createElement('td', { style: styles.td }),
                                                             React.createElement('td', { style: styles.td }),
-                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: sPnlCol, fontFamily: 'monospace', fontSize: '0.78rem' } }, (sPnl>=0?'+':'') + formatCurrency(sPnl)),
+                                                            React.createElement('td', { style: { ...styles.td, fontWeight: '700', color: sPnlCol, fontFamily: 'monospace', fontSize: '0.78rem' } }, (sPnl>=0?'+':'') + f2(sPnl)),
                                                             React.createElement('td', { style: styles.td })
                                                         )
                                                     ];
@@ -15056,6 +15062,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _currentSymbol = 'BTC', _currentInterval = '1d';
         var _symbols = [];
         var _ctx = null;            // {futuros, spot, prices, db}
+        var _closed = null, _closedLoading = false, _epis = [], _epiSel = 'all', _closedAll = false, _jSeries = [];
         var _tab = 'libre';         // libre | futuros | spot
         var _sel = null;            // operación seleccionada
         var _selData = null;        // {entries, tps}
@@ -15094,7 +15101,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             _ctx = window._chartOps || null;
             _currentSymbol = symbol || 'BTC';
             _currentInterval = interval || '1d';
-            _tab = 'libre'; _sel = null; _selData = null;
+            _tab = 'libre'; _sel = null; _selData = null; _closed = null; _epiSel = 'all';
             buildSymbolSelect();
             updateIntervalBtns(); buildTabs(); buildChips(); buildEmaBtns(); buildVpBtns();
             ov.style.display = 'flex';
@@ -15137,12 +15144,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         function buildTabs() {
             var c = $('chart-tabs'); c.innerHTML = '';
             var nF = _ctx && _ctx.futuros ? _ctx.futuros.length : 0, nS = _ctx && _ctx.spot ? _ctx.spot.length : 0;
-            [['libre', 'Libre'], ['futuros', 'Futuros (' + nF + ')'], ['spot', 'Spot (' + nS + ')']].forEach(function(t) {
+            [['libre', 'Libre'], ['futuros', 'Futuros (' + nF + ')'], ['spot', 'Spot (' + nS + ')'], ['cerradas', 'Cerradas' + (_closed ? ' (' + _closed.length + ')' : '')]].forEach(function(t) {
                 var b = document.createElement('button');
                 b.textContent = t[1]; b.className = 'cb tab' + (_tab === t[0] ? ' on' : '');
                 b.onclick = function() {
                     _tab = t[0]; _sel = null; _selData = null;
                     buildTabs(); buildChips();
+                    if (_tab === 'cerradas') { loadClosed().then(function() { buildTabs(); buildChips(); var l = closedList(); if (l.length) selectClosed(l[0]); else renderChart(); }); return; }
                     var list = _tab === 'futuros' ? (_ctx && _ctx.futuros) : _tab === 'spot' ? (_ctx && _ctx.spot) : null;
                     if (list && list.length) selectOp(list[0]); else renderChart();
                 };
@@ -15152,6 +15160,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
 
         function buildChips() {
             var c = $('chart-op-chips'); c.innerHTML = '';
+            if (_tab === 'cerradas') { buildClosedChips(); return; }
             var list = _tab === 'futuros' ? (_ctx && _ctx.futuros) : _tab === 'spot' ? (_ctx && _ctx.spot) : null;
             if (!list) return;
             if (!list.length) { c.innerHTML = '<span style="color:#A8B2C1;font-size:0.8rem;">Sin operaciones abiertas</span>'; return; }
@@ -15528,6 +15537,191 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             _myBase = _myTP.map(function(r) { return r.p ? { p: r.p, pct: r.pct } : null; });
             if (_sel && _sel.id === op.id) renderChart();
         }
+
+        // ================= DIARIO: operaciones cerradas =================
+        function idxAtTime(times, ts) {
+            var lo = 0, hi = times.length - 1, idx = -1;
+            while (lo <= hi) { var m = (lo + hi) >> 1; if (times[m] <= ts) { idx = m; lo = m + 1; } else hi = m - 1; }
+            return idx;
+        }
+        function fmtD(ts) { return new Date(ts * 1000).toLocaleString('es-ES', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+        function fmtDay(ts) { return new Date(ts * 1000).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }); }
+        function shortU(v) { var a = Math.abs(v); return (v < 0 ? '−' : '+') + (a >= 1000 ? (a / 1000).toFixed(1) + 'k' : a.toFixed(0)); }
+        function summarizeClosed(o) {
+            o.entries.sort(function(a, b) { return new Date(a.created_at) - new Date(b.created_at); });
+            var sm = 0, se = 0, su = 0, sv = 0, steps = [], short = o.type === 'SHORT';
+            o.entries.forEach(function(x) {
+                var m = parseFloat(x.margin) || 0, e = parseFloat(x.executed) || 0, u = parseFloat(x.units) || 0, p = parseFloat(x.entry_price) || 0;
+                sm += m; se += e; su += u; sv += u * p;
+                var pepp = su > 0 ? sv / su : p, lev = sm > 0 ? se / sm : o.leverage;
+                var liq = lev > 1 ? (short ? pepp * (1 + 1 / lev) : pepp * (1 - 1 / lev)) : null;
+                steps.push({ ts: Math.floor(new Date(x.created_at).getTime() / 1000), price: p, margin: m, cumMargin: sm, lev: lev, pepp: pepp, liq: liq });
+            });
+            o.sumMargin = sm; o.sumExec = se; o.units = su; o.pepp = su > 0 ? sv / su : 0;
+            o.effLev = sm > 0 ? se / sm : o.leverage; o.steps = steps;
+            o.liq = steps.length ? steps[steps.length - 1].liq : null;
+            o.t0 = steps.length ? steps[0].ts : 0;
+            o.pnl = 0; o.closeTs = 0; var cp = 0, cu = 0;
+            o.tps.forEach(function(t) {
+                o.pnl += parseFloat(t.profit) || 0;
+                var ts = Math.floor(new Date(t.created_at).getTime() / 1000); if (ts > o.closeTs) o.closeTs = ts;
+                var uu = parseFloat(t.units_sold) || 0; cp += uu * (parseFloat(t.price) || 0); cu += uu;
+            });
+            o.closePrice = cu > 0 ? cp / cu : (o.tps.length ? parseFloat(o.tps[o.tps.length - 1].price) : 0);
+            o.liquidated = /liquid/i.test(o.notes);
+            o.days = o.closeTs && o.t0 ? (o.closeTs - o.t0) / 86400 : 0;
+        }
+        async function loadClosed() {
+            if (_closed || _closedLoading) return;
+            _closedLoading = true;
+            var c = $('chart-op-chips'); if (c) c.innerHTML = '<span style="color:#A8B2C1;font-size:0.8rem;">Cargando operaciones cerradas…</span>';
+            try {
+                var db = _ctx && _ctx.db, uid = _ctx && _ctx.uid;
+                if (!db || !uid) { _closed = []; return; }
+                var r = await db.from('operations').select('id, crypto, type, operation_type, leverage, created_at, notes, journal_notes').eq('user_id', uid).eq('status', 'closed').order('created_at', { ascending: true });
+                var ops = ((r && r.data) || []).filter(function(o) { return o.operation_type !== 'dca_operacional' && (o.notes || '').indexOf('[TEST]') < 0; });
+                var byId = {};
+                ops.forEach(function(o) { byId[o.id] = { id: o.id, crypto: (o.crypto || '').toUpperCase(), type: o.type, kind: o.operation_type, leverage: parseFloat(o.leverage) || 1, notes: o.notes || '', journal: o.journal_notes || '', entries: [], tps: [] }; });
+                var ids = ops.map(function(o) { return o.id; });
+                for (var i = 0; i < ids.length; i += 40) {
+                    var part = ids.slice(i, i + 40);
+                    var e = await db.from('entries').select('operation_id, entry_price, margin, executed, units, created_at').in('operation_id', part);
+                    ((e && e.data) || []).forEach(function(x) { if (byId[x.operation_id]) byId[x.operation_id].entries.push(x); });
+                    var t = await db.from('take_profits').select('operation_id, price, profit, units_sold, executed, created_at').in('operation_id', part).eq('executed', true);
+                    ((t && t.data) || []).forEach(function(x) { if (byId[x.operation_id]) byId[x.operation_id].tps.push(x); });
+                }
+                _closed = Object.keys(byId).map(function(k) { return byId[k]; }).filter(function(o) { return o.entries.length; });
+                _closed.forEach(summarizeClosed);
+                _closed = _closed.filter(function(o) { return o.closeTs; });
+                // episodios: pérdidas cuyos cierres están a <= 3 días unos de otros
+                var losers = _closed.filter(function(o) { return o.pnl < 0; }).sort(function(a, b) { return a.closeTs - b.closeTs; });
+                _epis = [];
+                losers.forEach(function(o) {
+                    var last = _epis[_epis.length - 1];
+                    if (last && o.closeTs - last.to <= 3 * 86400) { last.ops.push(o); last.to = o.closeTs; last.sum += o.pnl; }
+                    else _epis.push({ from: o.closeTs, to: o.closeTs, ops: [o], sum: o.pnl });
+                });
+                _epis = _epis.filter(function(ep) { return ep.ops.length >= 2 || Math.abs(ep.sum) >= 500; });
+                _epis.forEach(function(ep, i) { ep.i = i; ep.ops.forEach(function(o) { o.epi = i; }); });
+            } catch (err) { console.warn('cerradas', err); _closed = []; }
+            _closedLoading = false;
+        }
+        function closedList() {
+            var l = (_closed || []).filter(function(o) {
+                if (_epiSel !== 'all') return o.epi === +_epiSel;
+                return _closedAll ? true : o.pnl < 0;
+            });
+            if (_epiSel !== 'all' && !_closedAll) l = l.filter(function(o) { return o.pnl < 0; });
+            return l.sort(function(a, b) { return a.pnl - b.pnl; });
+        }
+        function buildClosedChips() {
+            var c = $('chart-op-chips'); c.innerHTML = '';
+            if (!_closed) { c.innerHTML = '<span style="color:#A8B2C1;font-size:0.8rem;">Cargando…</span>'; return; }
+            if (!_closed.length) { c.innerHTML = '<span style="color:#A8B2C1;font-size:0.8rem;">Sin operaciones cerradas</span>'; return; }
+            var sel = document.createElement('select');
+            sel.style.cssText = 'background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.3rem 0.5rem;font-size:0.8rem;';
+            var o0 = document.createElement('option'); o0.value = 'all'; o0.textContent = 'Todas las fechas'; sel.appendChild(o0);
+            _epis.forEach(function(ep) {
+                var o = document.createElement('option'); o.value = ep.i;
+                o.textContent = fmtDay(ep.from) + (fmtDay(ep.to) !== fmtDay(ep.from) ? ' – ' + fmtDay(ep.to) : '') + ' ' + new Date(ep.to * 1000).getFullYear() + ' · ' + shortU(ep.sum) + ' US$ · ' + ep.ops.length + ' ops';
+                sel.appendChild(o);
+            });
+            sel.value = String(_epiSel);
+            sel.onchange = function() { _epiSel = sel.value; buildClosedChips(); var l = closedList(); if (l.length) selectClosed(l[0]); };
+            c.appendChild(sel);
+            var tg = document.createElement('button'); tg.className = 'cb' + (_closedAll ? ' on' : ''); tg.textContent = _closedAll ? 'Todas' : 'Solo pérdidas';
+            tg.onclick = function() { _closedAll = !_closedAll; buildClosedChips(); var l = closedList(); if (l.length) selectClosed(l[0]); };
+            c.appendChild(tg);
+            var list = closedList(), shown = list.slice(0, 40);
+            shown.forEach(function(o) {
+                var b = document.createElement('button');
+                b.textContent = o.crypto + ' ' + shortU(o.pnl);
+                b.title = fmtD(o.t0) + ' → ' + fmtD(o.closeTs);
+                b.className = 'cb' + (_sel && _sel.id === o.id ? ' on' : '');
+                b.onclick = function() { selectClosed(o); };
+                c.appendChild(b);
+            });
+            if (list.length > shown.length) { var m = document.createElement('span'); m.style.cssText = 'color:#A8B2C1;font-size:0.75rem;align-self:center;'; m.textContent = '+' + (list.length - shown.length) + ' más (filtra por fecha)'; c.appendChild(m); }
+            if (!list.length) { var n = document.createElement('span'); n.style.cssText = 'color:#A8B2C1;font-size:0.8rem;align-self:center;'; n.textContent = 'Sin operaciones en este filtro'; c.appendChild(n); }
+        }
+        function selectClosed(o) {
+            _sel = { id: o.id, crypto: o.crypto, type: o.type, operationType: o.kind === 'spot' ? 'spot' : 'futuros', leverage: o.leverage, ownCapital: o.sumMargin, additionalMargin: 0, marginDeleverage: 0, totalInvestment: o.sumExec, pepp: o.pepp, totalUnits: o.units, closed: true, j: o };
+            _selData = { entries: o.entries, tps: [] };
+            _myTP = [0, 1, 2].map(function() { return { p: '', pct: '' }; }); _myBase = [null, null, null];
+            _currentSymbol = o.crypto;
+            var age = (Date.now() / 1000 - o.t0) / 86400;
+            _currentInterval = (age <= 60 && o.days >= 1.5) ? '1h' : age <= 280 ? '4h' : '1d';
+            buildSymbolSelect(); buildClosedChips(); updateIntervalBtns();
+            renderChart();
+        }
+        function focusClosed() {
+            if (!_chart || !_sel || !_sel.closed || !_lastCandles.length) return;
+            var times = _lastCandles.map(function(k) { return k.time; }), j = _sel.j;
+            var i0 = Math.max(0, idxAtTime(times, j.t0)), i1 = Math.max(i0, idxAtTime(times, j.closeTs));
+            var span = Math.max(12, i1 - i0), pad = Math.ceil(span * 0.35) + 5;
+            try { _chart.timeScale().setVisibleLogicalRange({ from: i0 - pad, to: Math.min(_lastCandles.length - 1, i1 + pad) + 3 }); } catch (e) {}
+        }
+        function drawEvolution(times) {
+            _jSeries.forEach(function(sr) { try { _chart.removeSeries(sr); } catch (e) {} }); _jSeries = [];
+            var j = _sel.j; if (!j || !j.steps.length) return;
+            var mkLine = function(key, color) {
+                var pts = [], last = {};
+                j.steps.forEach(function(st) { var v = st[key]; if (v == null) return; var ix = idxAtTime(times, st.ts); if (ix < 0) return; last[times[ix]] = v; });
+                Object.keys(last).map(Number).sort(function(a, b) { return a - b; }).forEach(function(t) { pts.push({ time: t, value: last[t] }); });
+                if (!pts.length) return;
+                var ce = idxAtTime(times, j.closeTs); if (ce >= 0 && times[ce] > pts[pts.length - 1].time) pts.push({ time: times[ce], value: pts[pts.length - 1].value });
+                var sr = _chart.addLineSeries({ color: color, lineWidth: 2, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+                sr.setData(pts); _jSeries.push(sr);
+            };
+            mkLine('pepp', 'rgba(124,157,212,0.9)');
+            mkLine('liq', 'rgba(232,155,165,0.9)');
+        }
+        window._chartDraft = function(v) { if (_sel && _sel.closed) _sel.j.draft = v; };
+        window._chartSaveNote = async function() {
+            var el = $('jr-note'), st = $('jr-status'); if (!el || !_sel || !_sel.closed) return;
+            try {
+                var r = await _ctx.db.from('operations').update({ journal_notes: el.value }).eq('id', _sel.id);
+                if (r && r.error) throw r.error;
+                _sel.j.journal = el.value; _sel.j.draft = null; if (st) { st.textContent = 'Guardado ✓'; st.style.color = '#88D498'; }
+            } catch (e) { if (st) { st.textContent = 'No se pudo guardar'; st.style.color = '#E89BA5'; } }
+        };
+        function renderClosedPanel(p, op) {
+            var j = op.j, short = op.type === 'SHORT', h = '';
+            var pct = j.sumMargin > 0 ? j.pnl / j.sumMargin * 100 : 0;
+            h += '<div class="pt">' + op.crypto + ' <span style="font-size:0.8rem;color:#A8B2C1;">' + (short ? 'SHORT' : 'LONG') + (j.kind === 'spot' ? ' · SPOT' : '') + '</span>' + (j.liquidated ? ' <span style="font-size:0.7rem;background:rgba(255,77,106,.15);color:#ff4d6a;border-radius:5px;padding:2px 7px;margin-left:4px;">LIQUIDADA</span>' : '') + '</div>';
+            h += '<div class="ps">Operación cerrada · ' + fmtD(j.t0) + ' → ' + fmtD(j.closeTs) + '</div>';
+            h += '<div class="big ' + (j.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(j.pnl, true) + '</div><div class="ps">' + fmtPct(pct, true) + ' sobre el margen invertido</div>';
+            h += '<div class="sec"><div class="sh">Resumen</div>';
+            h += kv('Duración', j.days >= 1 ? j.days.toFixed(1) + ' días' : (j.days * 24).toFixed(1) + ' horas');
+            h += kv('Entradas (promedios)', String(j.steps.length));
+            h += kv('Margen total', fmtU(j.sumMargin));
+            h += kv('Apalancamiento efectivo final', j.effLev.toFixed(2) + 'x', j.effLev >= 5 ? 'warn' : '');
+            h += kv('PEPP final', fmtP(j.pepp));
+            if (j.liq) h += kv('Liquidación estimada', fmtP(j.liq));
+            h += kv('Precio de cierre', fmtP(j.closePrice));
+            // recorrido del mercado durante la operación (velas visibles)
+            if (_lastCandles.length) {
+                var lo = Infinity, hi = -Infinity, e1 = j.steps[0].price;
+                _lastCandles.forEach(function(k) { if (k.time >= j.t0 - 3600 && k.time <= j.closeTs + 3600) { if (k.low < lo) lo = k.low; if (k.high > hi) hi = k.high; } });
+                if (isFinite(lo) && e1 > 0) {
+                    var adv = short ? (hi / e1 - 1) * 100 : (lo / e1 - 1) * 100;
+                    h += kv('Recorrido en contra desde la 1ª entrada', '<span class="neg">' + fmtPct(adv, true) + '</span>');
+                    if (j.liq) h += kv('Distancia a liquidación (1ª entrada)', fmtPct((j.liq / e1 - 1) * 100, true));
+                }
+            }
+            h += '</div>';
+            h += '<div class="sec"><div class="sh">Línea de tiempo de entradas</div><table><tr><th>#</th><th>Fecha</th><th>Precio</th><th>Margen</th><th>Apal.</th><th>Dist. liq.</th></tr>';
+            j.steps.forEach(function(st, i) {
+                var dist = st.liq ? (st.liq / st.price - 1) * 100 : null;
+                h += '<tr><td>' + (i + 1) + '</td><td>' + fmtD(st.ts) + '</td><td>' + fmtP(st.price) + '</td><td>' + fmtU(st.margin) + '</td><td>' + st.lev.toFixed(1) + 'x</td><td>' + (dist == null ? '—' : fmtPct(dist, true)) + '</td></tr>';
+            });
+            h += '<tr><td colspan="6" style="text-align:left;color:#A8B2C1;">Cierre: ' + fmtD(j.closeTs) + ' · ' + fmtP(j.closePrice) + ' · <span class="' + (j.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(j.pnl, true) + '</span></td></tr></table>';
+            h += '<div class="ps" style="margin-top:0.5rem;">En el gráfico: línea azul escalonada = PEPP, rosa = liquidación estimada tras cada entrada. Las flechas amarillas son tus entradas.</div></div>';
+            h += '<div class="sec"><div class="sh">Mis conclusiones</div><textarea id="jr-note" rows="5" placeholder="¿Qué pasó? ¿Qué harías distinto?" oninput="if(window._chartDraft)window._chartDraft(this.value)" style="width:100%;box-sizing:border-box;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:8px;padding:0.5rem;font-size:0.82rem;resize:vertical;"></textarea>';
+            h += '<div style="display:flex;align-items:center;gap:0.6rem;margin-top:0.4rem;"><button class="cb" onclick="window._chartSaveNote()">Guardar nota</button><span id="jr-status" style="font-size:0.75rem;"></span></div></div>';
+            p.innerHTML = h;
+            var ta = $('jr-note'); if (ta) ta.value = j.draft != null ? j.draft : (j.journal || '');
+        }
         function effTPs() {
             var rows = _myTP.filter(function(r) { return parseFloat(r.p) > 0; });
             return rows.map(function(r) { var pc = parseFloat(r.pct); return { p: parseFloat(r.p), frac: isFinite(pc) && pc > 0 ? pc / 100 : 1 / rows.length }; });
@@ -15753,6 +15947,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 _crossList = [];
                 if (_emaCross) { _crossList = calcCrosses(candles); try { _series.attachPrimitive(makeCrossPrimitive(_crossList)); } catch (e) { console.warn('cruces', e); } }
                 _chart.timeScale().fitContent();
+                if (_sel && _sel.closed) setTimeout(focusClosed, 60);
                 if (_vpOn.m || _vpOn.a || _fibo) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(150 / Math.max(0.3, sp0)) + 6) }); } }
                 attachVPs(_series);
                 attachLowCrosses(_series);
@@ -15823,8 +16018,13 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     if (idx < 0) return;
                     mk.push({ time: times[idx], position: short ? 'aboveBar' : 'belowBar', color: '#F4D896', shape: short ? 'arrowDown' : 'arrowUp', text: ent.length <= 12 ? String(i + 1) : '' });
                 });
+                if (_sel.closed && _sel.j && _sel.j.closeTs) {
+                    var ci = idxAtTime(times, _sel.j.closeTs);
+                    if (ci >= 0) mk.push({ time: times[ci], position: short ? 'belowBar' : 'aboveBar', color: _sel.j.pnl < 0 ? '#ff4d6a' : '#00c9a7', shape: short ? 'arrowUp' : 'arrowDown', text: (_sel.j.liquidated ? 'Liq ' : 'Cierre ') + fmtU(_sel.j.pnl, true) });
+                }
                 mk.sort(function(a, b) { return a.time - b.time; });
                 if (mk.length) _series.setMarkers(mk);
+                if (_sel.closed) drawEvolution(times);
             }
         }
 
@@ -15833,10 +16033,11 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             var p = $('chart-panel'); if (!p) return;
             // Si se está escribiendo en la calculadora / TP, no reconstruir el panel (movía el cursor); se refresca al salir del campo
             var ae = document.activeElement;
-            if (ae && ae.tagName === 'INPUT' && p.contains(ae)) { _panelDirty = true; return; }
+            if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && p.contains(ae)) { _panelDirty = true; return; }
             _panelDirty = false;
             var h = '', px = livePx();
             var op = (_sel && _sel.crypto === _currentSymbol) ? _sel : null;
+            if (op && op.closed) { renderClosedPanel(p, op); return; }
             if (op) {
                 var c = calcOp(op), dir = c.short ? -1 : 1, units = op.totalUnits || 0;
                 var pnl = px && op.pepp ? (px - op.pepp) * units * dir : null;
