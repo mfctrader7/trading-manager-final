@@ -15936,7 +15936,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             h += '<div class="ps" style="margin-top:0.5rem;">En el gráfico: línea azul escalonada = PEPP; rosa escalonada = liquidación según el margen de tus entradas; línea rosa fija LIQ = liquidación con el margen total' + (j.extraMargin > 0 ? ' (incluye el margen adicional estimado: la pérdida realizada no puede superar el margen de la posición)' : '') + '. Las flechas amarillas son tus entradas.</div></div>';
             h += '<div class="sec"><div class="sh">Mis conclusiones</div><textarea id="jr-note" rows="5" placeholder="¿Qué pasó? ¿Qué harías distinto?" oninput="if(window._chartDraft)window._chartDraft(this.value)" style="width:100%;box-sizing:border-box;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:8px;padding:0.5rem;font-size:0.82rem;resize:vertical;"></textarea>';
             h += '<div style="display:flex;align-items:center;gap:0.6rem;margin-top:0.4rem;"><button class="cb" onclick="window._chartSaveNote()">Guardar nota</button><span id="jr-status" style="font-size:0.75rem;"></span></div></div>';
-            p.innerHTML = h;
+            p.innerHTML = tabBar() + h;
             var ta = $('jr-note'); if (ta) ta.value = j.draft != null ? j.draft : (j.journal || '');
         }
         function effTPs() {
@@ -16210,6 +16210,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             if (!_series) return;
             _plines.forEach(function(l) { try { _series.removePriceLine(l); } catch (e) {} });
             _plines = [];
+            if (_panelTab === 'calc') { planLines(); return; }
             if (!_sel || _sel.crypto !== _currentSymbol) return;
             var c = calcOp(_sel);
             var pl = function(price, color, title, style, w) { if (price && isFinite(price) && price > 0) _plines.push(_series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
@@ -16247,6 +16248,97 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             }
         }
 
+
+        // ================= CALCULADORA (activo libre) =================
+        var _panelTab = 'op';
+        var _plan = { side: 'LONG', entry: '', cap: '1000', lev: '3', bullet: '100', tp1: '3', tp1s: '50', tp2: '6', tp2s: '25', tp3: '10', tp3s: '25', sl: '', upto: '4' };
+        var _planRes = null;
+        var LADDER = [[5, 2], [10, 3], [15, 4], [20, 5]];   // caída desde el PEPP → balas (regla del bot / backtest)
+        function tabBar() {
+            var b = function(t, l) { return '<button class="cb' + (_panelTab === t ? ' on' : '') + '" onclick="window._chartTab(\'' + t + '\')" style="margin-right:0.35rem;">' + l + '</button>'; };
+            return '<div style="margin-bottom:0.8rem;">' + b('op', 'Operación') + b('calc', 'Calculadora') + '</div>';
+        }
+        function planCompute() {
+            var P = _plan, n = function(k) { var v = parseFloat(P[k]); return isFinite(v) ? v : 0; };
+            var px = livePx(), E = n('entry') > 0 ? n('entry') : (px || 0), C = n('cap'), L = Math.max(1, n('lev')), B = n('bullet');
+            var dir = P.side === 'SHORT' ? -1 : 1;
+            if (!(E > 0) || !(C > 0) || !(B > 0)) return { err: 'Indica capital y valor de la bala' + (E > 0 ? '' : ' (y precio de entrada)') + '.' };
+            if (2 * B > C) return { err: 'El capital no alcanza para la 1ª entrada (2 balas = ' + fmtU(2 * B) + ').' };
+            var steps = [], margin = 0, notional = 0, qty = 0, last = E, pepp = E;
+            var add = function(label, price, bullets) {
+                var m = Math.min(bullets * B, C - margin); if (m <= 0) return false;
+                var nt = m * L, q = nt / price; margin += m; notional += nt; qty += q; pepp = notional / qty;
+                var eff = notional / margin, liq = dir > 0 ? pepp * (1 - 1 / eff) : pepp * (1 + 1 / eff);
+                steps.push({ label: label, price: price, bullets: m / B, margin: margin, pepp: pepp, liq: liq, qty: qty, notional: notional, eff: eff });
+                return true;
+            };
+            add('Entrada', E, 2);
+            for (var i = 0; i < LADDER.length; i++) {
+                if (!add('DCA −' + LADDER[i][0] + '%', pepp * (1 - dir * LADDER[i][0] / 100), LADDER[i][1])) break;
+            }
+            var sc = Math.min(Math.max(0, Math.round(n('upto'))), steps.length - 1), S = steps[sc];
+            var tps = [1, 2, 3].map(function(i) { var pc = n('tp' + i), sz = n('tp' + i + 's'); if (!(pc > 0)) return null; var price = S.pepp * (1 + dir * pc / 100); return { i: i, pc: pc, sz: sz, price: price, gain: (price - S.pepp) * S.qty * (sz / 100) * dir }; }).filter(Boolean);
+            var slPx = n('sl') > 0 ? S.pepp * (1 - dir * n('sl') / 100) : null;
+            var slLoss = slPx ? (slPx - S.pepp) * S.qty * dir : null;
+            return { E: E, C: C, L: L, B: B, dir: dir, steps: steps, sc: sc, S: S, tps: tps, slPx: slPx, slLoss: slLoss, left: C - S.margin };
+        }
+        function planOut() {
+            var R = _planRes = planCompute(); if (R.err) return '<div class="ps" style="color:#F4D896;">' + R.err + '</div>';
+            var h = '<div class="sec"><div class="sh">Escalera de entradas (regla del bot: −5/−10/−15/−20% desde el PEPP ⇒ 2/3/4/5 balas)</div>';
+            h += '<table><tr><th>Paso</th><th>Precio</th><th>Balas</th><th>Margen acum.</th><th>PEPP</th><th>Liquidación</th></tr>';
+            R.steps.forEach(function(s, i) {
+                var prev = i ? R.steps[i - 1].margin : 0;
+                h += '<tr' + (i === R.sc ? ' style="background:rgba(124,157,212,.12)"' : '') + '><td>' + s.label + '</td><td>' + fmtP(s.price) + '</td><td>' + (s.margin - prev) / R.B + '</td><td>' + fmtU(s.margin) + '</td><td>' + fmtP(s.pepp) + '</td><td class="neg">' + fmtP(s.liq) + '</td></tr>';
+            });
+            h += '</table></div>';
+            var S = R.S, dl = (S.liq / S.price - 1) * 100;
+            h += '<div class="sec"><div class="sh">Escenario: ' + S.label + '</div>';
+            h += kv('Posición total', fmtU(S.notional)) + kv('Unidades', S.qty.toLocaleString('es-ES', { maximumFractionDigits: 4 })) + kv('Margen usado', fmtU(S.margin)) + kv('Capital sin usar', fmtU(R.left));
+            h += kv('Apalancamiento efectivo', S.eff.toFixed(2) + 'x') + kv('PEPP', fmtP(S.pepp)) + kv('Precio de liquidación', fmtP(S.liq), 'neg') + kv('Distancia de liq. desde ' + S.label.toLowerCase(), fmtPct(dl, true), 'warn');
+            h += '</div><div class="sec"><div class="sh">Take profits desde el PEPP del escenario</div>';
+            if (!R.tps.length) h += '<div class="ps">Define al menos un TP</div>';
+            else {
+                var tot = 0, sz = 0;
+                h += '<table><tr><th>TP</th><th>Precio</th><th>% cierre</th><th>Ganancia</th></tr>';
+                R.tps.forEach(function(t) { tot += t.gain; sz += t.sz; h += '<tr><td>' + t.i + ' (+' + t.pc + '%)</td><td>' + fmtP(t.price) + '</td><td>' + t.sz + '%</td><td class="pos">' + fmtU(t.gain, true) + '</td></tr>'; });
+                h += '</table>' + kv('Total si se cumplen', fmtU(tot, true), 'pos') + kv('Sobre margen usado', fmtPct(tot / S.margin * 100, true), 'pos');
+                if (Math.abs(sz - 100) > 0.01) h += '<div class="ps" style="color:#F4D896;">Los % de cierre suman ' + sz + '% (deberían sumar 100%).</div>';
+            }
+            if (R.slPx) h += kv('Stop loss', fmtP(R.slPx) + ' · ' + fmtU(R.slLoss, true), 'neg');
+            h += '</div>';
+            return h;
+        }
+        function calcPanelHtml() {
+            var P = _plan, inp = function(k, w) { return '<input id="pl-' + k + '" type="number" step="any" value="' + (P[k] != null ? P[k] : '') + '" oninput="window._chartPlan(\'' + k + '\')" style="width:' + (w || 90) + 'px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;">'; };
+            var row = function(l, c) { return '<div class="kv"><span>' + l + '</span><span>' + c + '</span></div>'; };
+            var h = '<div class="pt">Calculadora · ' + _currentSymbol + '</div><div class="ps">Activo libre: simula una operación y dibuja entradas, TP y liquidación en el gráfico. No toca tus operaciones.</div>';
+            h += '<div class="sec"><div class="sh">Parámetros</div>';
+            h += row('Dirección', '<select id="pl-side" onchange="window._chartPlan(\'side\')" style="background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;"><option' + (P.side === 'LONG' ? ' selected' : '') + '>LONG</option><option' + (P.side === 'SHORT' ? ' selected' : '') + '>SHORT</option></select>');
+            h += row('Precio de entrada', inp('entry', 110).replace('value="' + (P.entry || '') + '"', 'placeholder="' + (livePx() ? fmtP(livePx()) : 'precio') + '" value="' + (P.entry || '') + '"'));
+            h += row('Capital (USDT)', inp('cap')) + row('Apalancamiento', inp('lev', 60) + ' x') + row('Valor de la bala (USDT)', inp('bullet'));
+            h += row('Escenario (DCA ejecutados)', '<select id="pl-upto" onchange="window._chartPlan(\'upto\')" style="background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;">' + ['Solo entrada', 'Hasta −5%', 'Hasta −10%', 'Hasta −15%', 'Hasta −20%'].map(function(t, i) { return '<option value="' + i + '"' + (String(P.upto) === String(i) ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>');
+            h += row('Stop loss % (opcional)', inp('sl', 70)) + '</div>';
+            h += '<div class="sec"><div class="sh">Take profits (% de precio desde el PEPP · % de la posición que cierra)</div>';
+            [1, 2, 3].forEach(function(i) { h += row('TP' + i, inp('tp' + i, 60) + ' % · ' + inp('tp' + i + 's', 60) + ' %'); });
+            h += '</div><div id="pl-out">' + planOut() + '</div>';
+            return h;
+        }
+        function planLines() {
+            var R = _planRes; if (!R || R.err || !_series) return;
+            var pl = function(price, color, title, style, w) { if (price && isFinite(price) && price > 0) _plines.push(_series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
+            R.steps.forEach(function(s, i) { if (i <= R.sc) pl(s.price, '#F4D896', i ? 'DCA' + i : 'Entrada', i ? 2 : 0); });
+            pl(R.S.pepp, '#7C9DD4', 'PEPP', 0);
+            pl(R.S.liq, '#E89BA5', 'LIQ', 0);
+            R.tps.forEach(function(t) { pl(t.price, '#88D498', 'TP' + t.i, 2, 2); });
+            if (R.slPx) pl(R.slPx, '#ff4d6a', 'SL', 2);
+        }
+        function runPlan() { var o = $('pl-out'); if (o) o.innerHTML = planOut(); else planOut(); drawLines(); }
+        window._chartTab = function(t) { _panelTab = t; if (t === 'calc') planOut(); drawLines(); _panelDirty = false; renderPanel(); };
+        window._chartPlan = function(k) {
+            var el = $('pl-' + k); if (el) _plan[k] = el.value;
+            if (k === 'side' || k === 'upto') { runPlan(); return; }
+            runPlan();
+        };
         var _panelDirty = false;
         function renderPanel() {
             var p = $('chart-panel'); if (!p) return;
@@ -16255,6 +16347,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && p.contains(ae)) { _panelDirty = true; return; }
             _panelDirty = false;
             var h = '', px = livePx();
+            if (_panelTab === 'calc') { p.innerHTML = tabBar() + calcPanelHtml(); runPlan(); return; }
             var op = (_sel && _sel.crypto === _currentSymbol) ? _sel : null;
             if (op && op.closed) { renderClosedPanel(p, op); return; }
             if (op) {
@@ -16394,7 +16487,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             } else h += '<div class="ps">Cargando…</div>';
             h += '</div>';
             var st = p.scrollTop, fo = document.activeElement && document.activeElement.id && (document.activeElement.id.indexOf('calc-') === 0 || document.activeElement.id.indexOf('mytp-') === 0) ? document.activeElement.id : null;
-            p.innerHTML = h;
+            p.innerHTML = tabBar() + h;
             p.scrollTop = st;
             if (fo) { var el = document.getElementById(fo); if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} } }
             runCalc(); runMyTP();
