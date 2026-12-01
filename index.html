@@ -15049,6 +15049,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             <div id="chart-tabs" style="display:flex; gap:0.4rem; margin-left:0.5rem; padding-left:1rem; border-left:1px solid #3a3f52;"></div>
             <div id="chart-op-chips" style="display:flex; gap:0.4rem; flex-wrap:wrap;"></div>
             <div id="chart-ind-wrap" style="position:relative;"><button id="chart-ind-btn" class="cb"></button><div id="chart-ind-menu" style="display:none;"></div></div>
+            <button id="chart-ruler-btn" class="cb" title="Medir: arrastra entre dos puntos del gráfico (Esc para salir)">📏 Regla</button><button id="chart-png-btn" class="cb" title="Descargar el gráfico como imagen">🖼 PNG</button><button id="chart-pdf-btn" class="cb" title="PDF con el gráfico y los datos del panel">📄 PDF</button>
             <span id="chart-source-label" style="color:#555e7a; font-size:0.78rem; margin-left:auto;"></span>
         </div>
         <div id="chart-body">
@@ -15075,6 +15076,19 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         var _vpData = { m: null, a: null };   // resultados calculados
         var _vpPrims = [];
         var _plines = [];                      // líneas de precio dibujadas (para redibujar sin recargar)
+        // ---- Preferencias de indicadores (se guardan en este navegador) ----
+        var _PREF_KEY = 'tm_chart_prefs_v1';
+        function savePrefs() {
+            try { localStorage.setItem(_PREF_KEY, JSON.stringify({ emaOn: _emaOn, emaCross: _emaCross, crossMode: _crossMode, crossLow: _crossLow, vpOn: _vpOn, vpHist: _vpHist, vpExt: _vpExt, fibo: _fibo, fiboGrade: _fiboGrade, fiboRetr: _fiboRetr, fiboZZ: _fiboZZ, grid: _grid })); } catch (e) {}
+        }
+        (function loadPrefs() {
+            try {
+                var p = JSON.parse(localStorage.getItem(_PREF_KEY) || 'null'); if (!p) return;
+                if (p.emaOn) _emaOn = p.emaOn; if (typeof p.emaCross === 'boolean') _emaCross = p.emaCross; if (p.crossMode) _crossMode = p.crossMode; if (p.crossLow) _crossLow = p.crossLow;
+                if (p.vpOn) _vpOn = p.vpOn; if (p.vpHist) _vpHist = p.vpHist; if (typeof p.vpExt === 'boolean') _vpExt = p.vpExt;
+                if (typeof p.fibo === 'boolean') _fibo = p.fibo; if (p.fiboGrade) _fiboGrade = p.fiboGrade; if (typeof p.fiboRetr === 'boolean') _fiboRetr = p.fiboRetr; if (typeof p.fiboZZ === 'boolean') _fiboZZ = p.fiboZZ; if (typeof p.grid === 'boolean') _grid = p.grid;
+            } catch (e) {}
+        })();
         var _myTP = [{p:'',pct:''},{p:'',pct:''},{p:'',pct:''}]; var _myBase = [null,null,null]; var _projLine = false;
         var VP_CFG = {
             m: { name: 'VPRF Mensual', tag: 'M', lower: '1h', rows: 1000, va: 70, widthDays: 30, widthPct: 45, poc: '#EF5350', vah: '#FB8C00', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['4h', '1d', '3d', '1w'], visTxt: '4h a 1W' },
@@ -15685,6 +15699,104 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             mkLine('pepp', 'rgba(124,157,212,0.9)');
             mkLine('liq', 'rgba(232,155,165,0.9)');
         }
+
+        // ================= REGLA (medición) =================
+        var _rul = { on: false, a: null, b: null, drag: false };
+        function rulGeom() {
+            if (!_chart || !_series || _lastCandles.length < 3) return null;
+            var ts = _chart.timeScale(), r = ts.getVisibleLogicalRange(); if (!r) return null;
+            var nL = _lastCandles.length - 1, l0 = Math.max(0, Math.ceil(r.from)), l1 = Math.min(nL, Math.floor(r.to));
+            if (l1 - l0 < 2) { l0 = Math.max(0, nL - 50); l1 = nL; }
+            var x0 = ts.logicalToCoordinate(l0), x1 = ts.logicalToCoordinate(l1);
+            if (x0 == null || x1 == null || l1 === l0) return null;
+            return { l0: l0, x0: x0, sp: (x1 - x0) / (l1 - l0) };
+        }
+        function ensureRulerSvg() {
+            var c = $('chart-container'); if (!c) return;
+            c.style.position = 'relative';
+            var svg = $('chart-ruler');
+            if (!svg || svg.parentNode !== c) {
+                svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.id = 'chart-ruler';
+                svg.setAttribute('style', 'position:absolute;left:0;top:0;width:100%;height:100%;z-index:6;touch-action:none;');
+                c.appendChild(svg);
+                var pt = function(e) {
+                    var g = rulGeom(), rc = svg.getBoundingClientRect(); if (!g || !_series) return null;
+                    var x = e.clientX - rc.left, y = e.clientY - rc.top, p = _series.coordinateToPrice(y);
+                    if (p == null) return null;
+                    return { l: g.l0 + (x - g.x0) / g.sp, p: p };
+                };
+                svg.addEventListener('pointerdown', function(e) { if (!_rul.on) return; var a = pt(e); if (!a) return; _rul.a = a; _rul.b = a; _rul.drag = true; try { svg.setPointerCapture(e.pointerId); } catch (x) {} rulDraw(); e.preventDefault(); });
+                svg.addEventListener('pointermove', function(e) { if (!_rul.drag) return; var b = pt(e); if (b) { _rul.b = b; rulDraw(); } });
+                svg.addEventListener('pointerup', function() { _rul.drag = false; });
+            }
+            svg.style.pointerEvents = _rul.on ? 'auto' : 'none';
+            svg.style.cursor = _rul.on ? 'crosshair' : 'default';
+        }
+        function rulDraw() {
+            var svg = $('chart-ruler'); if (!svg) return;
+            var a = _rul.a, b = _rul.b; if (!a || !b) { svg.innerHTML = ''; return; }
+            var g = rulGeom(); if (!g || !_series) return;
+            var xA = g.x0 + (a.l - g.l0) * g.sp, xB = g.x0 + (b.l - g.l0) * g.sp, yA = _series.priceToCoordinate(a.p), yB = _series.priceToCoordinate(b.p);
+            if (yA == null || yB == null) return;
+            var up = b.p >= a.p, col = up ? '#00c9a7' : '#ff4d6a';
+            var pct = (b.p / a.p - 1) * 100, dp = b.p - a.p, bars = Math.round(b.l - a.l), secs = Math.abs(bars) * (STEP[_currentInterval] || 86400), d = secs / 86400;
+            var tt = d >= 1 ? d.toFixed(d >= 10 ? 0 : 1) + ' d' : (secs / 3600).toFixed(1) + ' h';
+            var lines = [(pct >= 0 ? '+' : '') + pct.toFixed(2) + '%', (dp >= 0 ? '+' : '') + fmtP(dp), Math.abs(bars) + ' velas · ' + tt];
+            var w = 118, h = 54, bx = Math.min(Math.max(4, xB + 10), svg.clientWidth - w - 70), by = Math.min(Math.max(4, up ? yB - h - 6 : yB + 8), svg.clientHeight - h - 4);
+            svg.innerHTML = '<defs><marker id="rarr" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="' + col + '"/></marker></defs>' +
+                '<rect x="' + Math.min(xA, xB) + '" y="' + Math.min(yA, yB) + '" width="' + Math.abs(xB - xA) + '" height="' + Math.abs(yB - yA) + '" fill="' + col + '" fill-opacity="0.10" stroke="' + col + '" stroke-opacity="0.55" stroke-dasharray="4 3"/>' +
+                '<line x1="' + xA + '" y1="' + yA + '" x2="' + xB + '" y2="' + yB + '" stroke="' + col + '" stroke-width="1.6" marker-end="url(#rarr)"/>' +
+                '<rect x="' + bx + '" y="' + by + '" width="' + w + '" height="' + h + '" rx="5" fill="#fff"/>' +
+                '<text x="' + (bx + 8) + '" y="' + (by + 18) + '" font-size="14" font-weight="700" fill="' + (up ? '#0a8f78' : '#d63350') + '" font-family="Arial">' + lines[0] + '</text>' +
+                '<text x="' + (bx + 8) + '" y="' + (by + 33) + '" font-size="11" fill="#333" font-family="Arial">' + lines[1] + '</text>' +
+                '<text x="' + (bx + 8) + '" y="' + (by + 47) + '" font-size="11" fill="#555" font-family="Arial">' + lines[2] + '</text>';
+        }
+        function setRuler(on) {
+            _rul.on = !!on; if (!on) { _rul.a = _rul.b = null; _rul.drag = false; rulDraw(); }
+            var btn = $('chart-ruler-btn'); if (btn) btn.className = 'cb' + (on ? ' on' : '');
+            ensureRulerSvg();
+        }
+        setInterval(function() { if (_rul.a && $('chart-overlay') && $('chart-overlay').style.display !== 'none') rulDraw(); }, 250);
+        document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && _rul.on && $('chart-overlay') && $('chart-overlay').style.display !== 'none') setRuler(false); });
+        (function wireTools() {
+            var rb = $('chart-ruler-btn'); if (rb) rb.onclick = function() { setRuler(!_rul.on); };
+            var pb = $('chart-png-btn'); if (pb) pb.onclick = function() { exportChart('png'); };
+            var fb = $('chart-pdf-btn'); if (fb) fb.onclick = function() { exportChart('pdf'); };
+            var m = $('chart-ind-menu'); if (m) m.addEventListener('change', function() { setTimeout(savePrefs, 0); });
+        })();
+
+        // ================= PNG / PDF =================
+        function exportChart(kind) {
+            if (!_chart) return;
+            var cv; try { cv = _chart.takeScreenshot(); } catch (e) { return; }
+            var day = new Date().toISOString().slice(0, 10), name = _currentSymbol + '_' + _currentInterval.toUpperCase() + '_' + day;
+            if (kind === 'png') {
+                cv.toBlob(function(b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name + '.png'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function() { URL.revokeObjectURL(a.href); }, 3000); });
+                return;
+            }
+            var w = window.open('', '_blank'); if (!w) { alert('El navegador bloqueó la ventana del PDF. Permite las ventanas emergentes para este sitio.'); return; }
+            var clone = $('chart-panel').cloneNode(true);
+            clone.querySelectorAll('button').forEach(function(b) { b.remove(); });
+            clone.querySelectorAll('textarea').forEach(function(t) { var d = document.createElement('div'); d.className = 'note'; d.textContent = t.value; t.replaceWith(d); });
+            clone.querySelectorAll('input[type=checkbox]').forEach(function(i) { i.remove(); });
+            clone.querySelectorAll('input').forEach(function(i) { var sp = document.createElement('span'); sp.textContent = i.value; i.replaceWith(sp); });
+            clone.querySelectorAll('select').forEach(function(i) { var sp = document.createElement('span'); sp.textContent = i.options[i.selectedIndex] ? i.options[i.selectedIndex].text : ''; i.replaceWith(sp); });
+            var px = livePx(), when = new Date().toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' });
+            var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>' + name + '</title><style>' +
+                '@page{size:A4;margin:8mm}*{box-sizing:border-box}body{margin:0;background:#1a1d29;color:#E8ECEF;font:12px Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+                '.wrap{padding:10px}h1{font-size:18px;margin:0 0 2px}.sub{color:#A8B2C1;font-size:11px;margin-bottom:8px}img{width:100%;display:block;border-radius:6px;border:1px solid #3a3f52}' +
+                '.panel{columns:2;column-gap:22px;margin-top:10px}.panel>*{break-inside:avoid-column}.pt{font-size:15px;font-weight:700}.ps{color:#A8B2C1;font-size:10px;margin-bottom:6px}' +
+                '.sec{margin-top:8px;padding-top:6px;border-top:1px solid rgba(124,157,212,.25);break-inside:avoid}.sh{color:#A8B2C1;font-size:9px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}' +
+                '.kv{display:flex;justify-content:space-between;padding:1px 0;gap:8px}.kv span:first-child{color:#A8B2C1}.big{font-size:20px;font-weight:700}' +
+                'table{width:100%;border-collapse:collapse;font-size:10px}th{color:#A8B2C1;font-weight:500;text-align:right;padding:2px}td{text-align:right;padding:2px;border-top:1px solid rgba(124,157,212,.12)}th:first-child,td:first-child{text-align:left}' +
+                '.pos{color:#88D498}.neg{color:#E89BA5}.warn{color:#F4D896}.note{white-space:pre-wrap;border:1px solid #3a3f52;border-radius:6px;padding:6px;min-height:20px}' +
+                '.foot{color:#6b7280;font-size:9px;margin-top:8px}</style></head><body><div class="wrap">' +
+                '<h1>' + _currentSymbol + ' · ' + _currentInterval.toUpperCase() + (px ? ' · ' + fmtP(px) : '') + '</h1><div class="sub">Trading Manager Pro · ' + when + '</div>' +
+                '<img src="' + cv.toDataURL('image/png') + '"><div class="panel">' + clone.innerHTML + '</div>' +
+                '<div class="foot">Informe generado con los indicadores activos en el gráfico. Solo informativo; no es asesoramiento financiero.</div></div>' +
+                '<script>window.onload=function(){setTimeout(function(){window.print()},500)}<\/script></body></html>';
+            w.document.open(); w.document.write(html); w.document.close();
+        }
         window._chartDraft = function(v) { if (_sel && _sel.closed) _sel.j.draft = v; };
         window._chartSaveNote = async function() {
             var el = $('jr-note'), st = $('jr-status'); if (!el || !_sel || !_sel.closed) return;
@@ -15726,6 +15838,27 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 }
             }
             h += '</div>';
+            // ¿Hubo salida? Qué ofreció el mercado después de tu última entrada, respecto al PEPP final
+            if (_lastCandles.length && j.steps.length && j.pepp > 0) {
+                var lastTs = j.steps[j.steps.length - 1].ts, win = _lastCandles.filter(function(k) { return k.time >= lastTs - 86400 && k.time <= j.closeTs + 3600; });
+                if (win.length) {
+                    var best = win[0];
+                    win.forEach(function(k) { if (short ? k.low < best.low : k.high > best.high) best = k; });
+                    var bp = short ? best.low : best.high, fav = (short ? j.pepp / bp - 1 : bp / j.pepp - 1) * 100, gainBest = (short ? j.pepp - bp : bp - j.pepp) * j.units;
+                    h += '<div class="sec"><div class="sh">¿Hubo salida? (desde tu última entrada)</div>';
+                    h += kv('Mejor precio que dio el mercado', fmtP(bp) + ' · ' + fmtDay(best.time), fav > 0 ? 'pos' : 'neg');
+                    h += kv('Respecto a tu PEPP final', fmtPct(fav, true), fav > 0 ? 'pos' : 'neg');
+                    h += kv('Resultado si cerrabas todo ahí (sin comisiones)', fmtU(gainBest, true), gainBest >= 0 ? 'pos' : 'neg');
+                    [0, 0.05, 0.10, 0.20].forEach(function(x) {
+                        var tp = short ? j.pepp * (1 - x) : j.pepp * (1 + x), hit = null;
+                        for (var q = 0; q < win.length; q++) { if (win[q].time >= lastTs && (short ? win[q].low <= tp : win[q].high >= tp)) { hit = win[q]; break; } }
+                        h += kv((x ? 'Objetivo +' + Math.round(x * 100) + '% (' : 'Salida en PEPP (') + fmtP(tp) + ')', hit ? '<span class="pos">✓ ' + fmtDay(hit.time) + '</span>' : '<span class="neg">✗ no llegó</span>');
+                    });
+                    h += '<div style="display:flex;gap:0.35rem;margin-top:0.5rem;flex-wrap:wrap;"><span class="ps" style="margin:0;align-self:center;">Dibujar objetivo:</span>';
+                    [0.05, 0.10, 0.20].forEach(function(v) { h += '<button class="cb' + (_projLine && _proj === v ? ' on' : '') + '" onclick="window._chartProj(' + v + ')">+' + Math.round(v * 100) + '%</button>'; });
+                    h += '</div><div class="ps" style="margin-top:0.4rem;">Medido con las velas del gráfico (' + _currentInterval.toUpperCase() + ') y el PEPP final; la entrada exacta de cada momento pudo ser distinta.</div></div>';
+                }
+            }
             h += '<div class="sec"><div class="sh">Línea de tiempo de entradas</div><table><tr><th>#</th><th>Fecha</th><th>Precio</th><th>Margen</th><th>Apal.</th><th>Dist. liq.</th></tr>';
             j.steps.forEach(function(st, i) {
                 var dist = st.liq ? (st.liq / st.price - 1) * 100 : null;
@@ -15914,7 +16047,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         async function renderChart() {
             var container = $('chart-container');
             if (!container) return;
-            destroyChart();
+            destroyChart(); savePrefs();
+            _rul.a = _rul.b = null; _rul.drag = false;
             container.innerHTML = '<div style="color:#A8B2C1;text-align:center;padding:3rem;font-size:1rem;">Cargando grafico...</div>';
             $('chart-source-label').textContent = 'Velas: ' + _currentSymbol;
             renderPanel();
@@ -15963,6 +16097,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 _crossList = [];
                 if (_emaCross) { _crossList = calcCrosses(candles); try { _series.attachPrimitive(makeCrossPrimitive(_crossList)); } catch (e) { console.warn('cruces', e); } }
                 _chart.timeScale().fitContent();
+                ensureRulerSvg();
                 if (_sel && _sel.closed) setTimeout(focusClosed, 60);
                 if (_vpOn.m || _vpOn.a || _fibo) { var ts0 = _chart.timeScale(), n0 = candles.length - 1, xa0 = ts0.logicalToCoordinate(n0), xb0 = ts0.logicalToCoordinate(Math.max(0, n0 - 50)); if (xa0 != null && xb0 != null && n0 > 2) { var sp0 = (xa0 - xb0) / Math.min(50, n0); ts0.applyOptions({ rightOffset: Math.max(3, Math.ceil(150 / Math.max(0.3, sp0)) + 6) }); } }
                 attachVPs(_series);
