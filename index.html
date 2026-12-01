@@ -16250,95 +16250,153 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
 
 
         // ================= CALCULADORA (activo libre) =================
+        // Misma lógica que la pestaña «Calculadora» de backtest.html (calcPosition), adaptada al panel derecho.
         var _panelTab = 'op';
-        var _plan = { side: 'LONG', entry: '', cap: '1000', lev: '3', bullet: '100', tp1: '3', tp1s: '50', tp2: '6', tp2s: '25', tp3: '10', tp3s: '25', sl: '', upto: '4' };
+        var _plan = { dir: 'Long', lev: '10', entries: [{ price: '', margin: '' }], peppMode: 'exact', peppMan: '', tps: [{ price: '', pct: '30' }, { price: '', pct: '40' }, { price: '', pct: '30' }], sl: '', extra: '', acc: '', rescue: '5' };
+        try { var _sv = JSON.parse(localStorage.getItem('tm_calc_plan') || 'null'); if (_sv && _sv.entries && _sv.tps) _plan = _sv; } catch (e) {}
         var _planRes = null;
-        var LADDER = [[5, 2], [10, 3], [15, 4], [20, 5]];   // caída desde el PEPP → balas (regla del bot / backtest)
         function tabBar() {
             var b = function(t, l) { return '<button class="cb' + (_panelTab === t ? ' on' : '') + '" onclick="window._chartTab(\'' + t + '\')" style="margin-right:0.35rem;">' + l + '</button>'; };
             return '<div style="margin-bottom:0.8rem;">' + b('op', 'Operación') + b('calc', 'Calculadora') + '</div>';
         }
-        function planCompute() {
-            var P = _plan, n = function(k) { var v = parseFloat(P[k]); return isFinite(v) ? v : 0; };
-            var px = livePx(), E = n('entry') > 0 ? n('entry') : (px || 0), C = n('cap'), L = Math.max(1, n('lev')), B = n('bullet');
-            var dir = P.side === 'SHORT' ? -1 : 1;
-            if (!(E > 0) || !(C > 0) || !(B > 0)) return { err: 'Indica capital y valor de la bala' + (E > 0 ? '' : ' (y precio de entrada)') + '.' };
-            if (2 * B > C) return { err: 'El capital no alcanza para la 1ª entrada (2 balas = ' + fmtU(2 * B) + ').' };
-            var steps = [], margin = 0, notional = 0, qty = 0, last = E, pepp = E;
-            var add = function(label, price, bullets) {
-                var m = Math.min(bullets * B, C - margin); if (m <= 0) return false;
-                var nt = m * L, q = nt / price; margin += m; notional += nt; qty += q; pepp = notional / qty;
-                var eff = notional / margin, liq = dir > 0 ? pepp * (1 - 1 / eff) : pepp * (1 + 1 / eff);
-                steps.push({ label: label, price: price, bullets: m / B, margin: margin, pepp: pepp, liq: liq, qty: qty, notional: notional, eff: eff });
-                return true;
-            };
-            add('Entrada', E, 2);
-            for (var i = 0; i < LADDER.length; i++) {
-                if (!add('DCA −' + LADDER[i][0] + '%', pepp * (1 - dir * LADDER[i][0] / 100), LADDER[i][1])) break;
-            }
-            var sc = Math.min(Math.max(0, Math.round(n('upto'))), steps.length - 1), S = steps[sc];
-            var tps = [1, 2, 3].map(function(i) { var pc = n('tp' + i), sz = n('tp' + i + 's'); if (!(pc > 0)) return null; var price = S.pepp * (1 + dir * pc / 100); return { i: i, pc: pc, sz: sz, price: price, gain: (price - S.pepp) * S.qty * (sz / 100) * dir }; }).filter(Boolean);
-            var slPx = n('sl') > 0 ? S.pepp * (1 - dir * n('sl') / 100) : null;
-            var slLoss = slPx ? (slPx - S.pepp) * S.qty * dir : null;
-            return { E: E, C: C, L: L, B: B, dir: dir, steps: steps, sc: sc, S: S, tps: tps, slPx: slPx, slLoss: slLoss, left: C - S.margin };
-        }
-        function planOut() {
-            var R = _planRes = planCompute(); if (R.err) return '<div class="ps" style="color:#F4D896;">' + R.err + '</div>';
-            var h = '<div class="sec"><div class="sh">Escalera de entradas (regla del bot: −5/−10/−15/−20% desde el PEPP ⇒ 2/3/4/5 balas)</div>';
-            h += '<table><tr><th>Paso</th><th>Precio</th><th>Balas</th><th>Margen acum.</th><th>PEPP</th><th>Liquidación</th></tr>';
-            R.steps.forEach(function(s, i) {
-                var prev = i ? R.steps[i - 1].margin : 0;
-                h += '<tr' + (i === R.sc ? ' style="background:rgba(124,157,212,.12)"' : '') + '><td>' + s.label + '</td><td>' + fmtP(s.price) + '</td><td>' + (s.margin - prev) / R.B + '</td><td>' + fmtU(s.margin) + '</td><td>' + fmtP(s.pepp) + '</td><td class="neg">' + fmtP(s.liq) + '</td></tr>';
+        function calcPosition(P, price) {
+            var d = P.dir === 'Short' ? -1 : 1, L = Math.max(1, +P.lev || 1);
+            var es = (P.entries || []).filter(function(x) { return x.price > 0 && x.margin > 0; });
+            if (!es.length) return null;
+            var margin = es.reduce(function(s, x) { return s + x.margin; }, 0), notional = margin * L;
+            var qtyExact = es.reduce(function(s, x) { return s + x.margin * L / x.price; }, 0);
+            var peppExact = notional / qtyExact, peppCap = es.reduce(function(s, x) { return s + x.price * x.margin; }, 0) / margin;
+            var pepp = P.peppMode === 'cap' ? peppCap : peppExact, manual = false;
+            if (P.peppManual > 0) { pepp = P.peppManual; manual = true; }
+            var qty = notional / pepp, extra = Math.max(0, +P.extra || 0);
+            var pct = function(a, b) { return (b - a) / a * 100; };
+            var pnlAt = function(p) { return qty * (p - pepp) * d; };
+            var liqDist = (margin + extra) / notional;
+            var liq = pepp * (1 - d * liqDist); if (!(liq > 0)) liq = null;
+            var out = { d: d, L: L, margin: margin, notional: notional, qty: qty, pepp: pepp, peppExact: peppExact, peppCap: peppCap, manual: manual, extra: extra, liq: liq,
+                liqFromPepp: liq ? pct(pepp, liq) : null, liqFromPrice: liq && price > 0 ? pct(price, liq) : null,
+                entries: es.map(function(x) { return { price: x.price, margin: x.margin, notional: x.margin * L, qty: x.margin * L / x.price, fromPrice: price > 0 ? pct(price, x.price) : null }; }),
+                price: price > 0 ? price : null };
+            if (price > 0) { out.pnl = pnlAt(price); out.roe = out.pnl / margin * 100; out.movePct = d * pct(pepp, price); }
+            out.tps = (P.tps || []).map(function(t) {
+                if (!(t.price > 0)) return null;
+                var frac = Math.max(0, (+t.pct || 0)) / 100, pnl = pnlAt(t.price) * frac;
+                return { price: t.price, pct: +t.pct || 0, pnl: pnl, movePct: d * pct(pepp, t.price), roe: d * pct(pepp, t.price) * L, fromPrice: price > 0 ? pct(price, t.price) : null,
+                    rr: P.sl > 0 ? Math.abs(t.price - pepp) / Math.abs(pepp - P.sl) : null, wrongSide: d * (t.price - pepp) <= 0 };
             });
-            h += '</table></div>';
-            var S = R.S, dl = (S.liq / S.price - 1) * 100;
-            h += '<div class="sec"><div class="sh">Escenario: ' + S.label + '</div>';
-            h += kv('Posición total', fmtU(S.notional)) + kv('Unidades', S.qty.toLocaleString('es-ES', { maximumFractionDigits: 4 })) + kv('Margen usado', fmtU(S.margin)) + kv('Capital sin usar', fmtU(R.left));
-            h += kv('Apalancamiento efectivo', S.eff.toFixed(2) + 'x') + kv('PEPP', fmtP(S.pepp)) + kv('Precio de liquidación', fmtP(S.liq), 'neg') + kv('Distancia de liq. desde ' + S.label.toLowerCase(), fmtPct(dl, true), 'warn');
-            h += '</div><div class="sec"><div class="sh">Take profits desde el PEPP del escenario</div>';
-            if (!R.tps.length) h += '<div class="ps">Define al menos un TP</div>';
-            else {
-                var tot = 0, sz = 0;
-                h += '<table><tr><th>TP</th><th>Precio</th><th>% cierre</th><th>Ganancia</th></tr>';
-                R.tps.forEach(function(t) { tot += t.gain; sz += t.sz; h += '<tr><td>' + t.i + ' (+' + t.pc + '%)</td><td>' + fmtP(t.price) + '</td><td>' + t.sz + '%</td><td class="pos">' + fmtU(t.gain, true) + '</td></tr>'; });
-                h += '</table>' + kv('Total si se cumplen', fmtU(tot, true), 'pos') + kv('Sobre margen usado', fmtPct(tot / S.margin * 100, true), 'pos');
-                if (Math.abs(sz - 100) > 0.01) h += '<div class="ps" style="color:#F4D896;">Los % de cierre suman ' + sz + '% (deberían sumar 100%).</div>';
+            var tpsOk = out.tps.filter(Boolean);
+            out.tpTotal = tpsOk.length ? tpsOk.reduce(function(s, t) { return s + t.pnl; }, 0) : null;
+            out.tpPctSum = tpsOk.reduce(function(s, t) { return s + t.pct; }, 0);
+            if (P.sl > 0) {
+                out.sl = { price: P.sl, pnl: pnlAt(P.sl), movePct: d * pct(pepp, P.sl), fromPrice: price > 0 ? pct(price, P.sl) : null,
+                    pctAccount: P.account > 0 ? pnlAt(P.sl) / P.account * 100 : null, wrongSide: d * (P.sl - pepp) >= 0, beyondLiq: liq != null && d * (P.sl - liq) <= 0 };
+                out.rrWeighted = out.tpTotal != null && out.sl.pnl < 0 ? out.tpTotal / Math.abs(out.sl.pnl) : null;
             }
-            if (R.slPx) h += kv('Stop loss', fmtP(R.slPx) + ' · ' + fmtU(R.slLoss, true), 'neg');
-            h += '</div>';
+            out.stopDanger = Math.max(0, margin * (L - 1) - extra);
+            var tgtPct = +P.rescuePct || 0;
+            if (price > 0 && tgtPct > 0 && out.movePct < -tgtPct) {
+                var tpepp = d === 1 ? price / (1 - tgtPct / 100) : price / (1 + tgtPct / 100);
+                var R = qty * (tpepp - pepp) / (L * (1 - tpepp / price));
+                if (isFinite(R) && R > 0) {
+                    var nN = notional + R * L, nQ = qty + R * L / price, np = nN / nQ, nl = np * (1 - d * (margin + R + extra) / nN);
+                    out.rescue = { margin: R, newPepp: np, newLiq: nl > 0 ? nl : null, pctTarget: tgtPct };
+                }
+            }
+            return out;
+        }
+        function planModel() {
+            var p = _plan, n = function(v) { var x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : NaN; };
+            var P = { dir: p.dir, lev: n(p.lev) || 1, entries: p.entries.map(function(e) { return { price: n(e.price), margin: n(e.margin) }; }), peppMode: p.peppMode, peppManual: n(p.peppMan) || 0,
+                tps: p.tps.map(function(t) { return { price: n(t.price), pct: isFinite(n(t.pct)) ? n(t.pct) : 0 }; }), sl: n(p.sl) || 0, extra: n(p.extra) || 0, account: n(p.acc) || 0, rescuePct: n(p.rescue) || 0 };
+            var px = livePx();
+            return { P: P, price: px > 0 ? px : null, r: calcPosition(P, px > 0 ? px : 0) };
+        }
+        var fx2 = function(v, d) { if (v == null || !isFinite(v)) return '—'; return v.toLocaleString('es-ES', { minimumFractionDigits: d == null ? 2 : d, maximumFractionDigits: d == null ? 2 : d }); };
+        var sg = function(v, d) { return v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : '') + fx2(v, d == null ? 2 : d); };
+        function planOut() {
+            var M = planModel(), P = M.P, r = M.r, price = M.price; _planRes = M;
+            if (!r) return '<div class="ps">Introduce al menos una entrada con precio y margen para ver el cálculo.</div>';
+            var w = [];
+            if (r.tps.some(function(t) { return t && t.wrongSide; })) w.push('Algún TP está del lado equivocado respecto al PEPP.');
+            var ok = r.tps.filter(Boolean);
+            if (ok.length && Math.abs(r.tpPctSum - 100) > 0.01) w.push('Los % de cierre de los TP suman ' + fx2(r.tpPctSum, 0) + '% (no 100%).');
+            if (r.sl && r.sl.wrongSide) w.push('El stop loss está del lado equivocado respecto al PEPP.');
+            if (r.sl && r.sl.beyondLiq) w.push('⚠ El stop loss está por detrás de la liquidación: te liquidarían antes.');
+            if (r.liq == null) w.push('Con este margen no hay precio de liquidación.');
+            var h = w.map(function(x) { return '<div class="ps" style="color:#F4D896;margin:0.3rem 0;">' + x + '</div>'; }).join('');
+            h += '<div class="sec"><div class="sh">Resultado · ' + _currentSymbol + ' ' + (P.dir === 'Short' ? '▼ Short' : '▲ Long') + ' x' + P.lev + '</div>';
+            h += kv('Margen total', fx2(r.margin) + ' US$' + (r.extra ? ' (+' + fx2(r.extra) + ' extra)' : '')) + kv('Tamaño de posición', fx2(r.notional) + ' US$') + kv('Cantidad', fx2(r.qty, 4));
+            h += kv('PEPP', fmtP(r.pepp) + (r.manual ? ' · manual' : '')) + kv('Liquidación', r.liq ? fmtP(r.liq) : '—', 'neg');
+            if (r.liq) h += kv('Liq. desde PEPP' + (r.liqFromPrice != null ? ' / desde precio' : ''), sg(r.liqFromPepp) + '%' + (r.liqFromPrice != null ? ' / ' + sg(r.liqFromPrice) + '%' : ''), 'warn');
+            if (r.pnl != null) h += kv('Precio actual', fmtP(r.price)) + kv('PnL flotante', sg(r.pnl) + ' US$ · ROE ' + sg(r.roe) + '%', r.pnl >= 0 ? 'pos' : 'neg');
+            h += kv('Stop Danger', fx2(r.stopDanger) + ' US$') + '</div>';
+            if (ok.length) {
+                h += '<div class="sec"><div class="sh">Take profits</div><table><tr><th>TP</th><th>Precio</th><th>%</th><th>Ganancia</th><th>ROE</th></tr>';
+                r.tps.forEach(function(t, i) { if (t) h += '<tr><td>' + (i + 1) + '</td><td>' + fmtP(t.price) + '</td><td>' + fx2(t.pct, 0) + '%</td><td class="' + (t.pnl >= 0 ? 'pos' : 'neg') + '">' + sg(t.pnl) + '</td><td>' + sg(t.roe, 1) + '%</td></tr>'; });
+                h += '</table>' + kv('Total TPs', sg(r.tpTotal) + ' US$', r.tpTotal >= 0 ? 'pos' : 'neg') + '</div>';
+            }
+            if (r.sl) {
+                h += '<div class="sec"><div class="sh">Stop loss</div>' + kv('Precio', fmtP(r.sl.price)) + kv('Pérdida en el SL', sg(r.sl.pnl) + ' US$ · ' + sg(r.sl.movePct) + '% precio', 'neg');
+                if (r.sl.pctAccount != null) h += kv('% de la cuenta', sg(r.sl.pctAccount) + '%', 'neg');
+                if (r.rrWeighted != null) h += kv('R/R ponderado', fx2(r.rrWeighted) + ' : 1', r.rrWeighted >= 2 ? 'pos' : '');
+                h += '</div>';
+            }
+            if (price) {
+                h += '<div class="sec"><div class="sh">Rescue DCA</div>';
+                if (r.rescue) h += kv('Margen a añadir', fx2(r.rescue.margin) + ' US$', 'warn') + kv('Nuevo PEPP', fmtP(r.rescue.newPepp)) + (r.rescue.newLiq ? kv('Nueva liquidación', fmtP(r.rescue.newLiq), 'neg') : '') + '<div class="ps">Para bajar la pérdida a −' + fx2(r.rescue.pctTarget, 0) + '% al precio actual</div>';
+                else h += '<div class="ps">' + (P.rescuePct > 0 ? 'La pérdida actual no supera −' + fx2(P.rescuePct, 0) + '%.' : 'Pon un objetivo % de pérdida.') + '</div>';
+                h += '</div>';
+            }
+            h += '<div class="sec"><div class="sh">Detalle de entradas</div><table><tr><th>#</th><th>Precio</th><th>Margen</th><th>Posición</th><th>vs actual</th></tr>';
+            r.entries.forEach(function(e, i) { h += '<tr><td>' + (i ? 'DCA ' + (i + 1) : 'Entrada') + '</td><td>' + fmtP(e.price) + '</td><td>' + fx2(e.margin) + '</td><td>' + fx2(e.notional) + '</td><td>' + (e.fromPrice == null ? '—' : sg(e.fromPrice) + '%') + '</td></tr>'; });
+            h += '<tr><td><b>Total</b></td><td><b>' + fmtP(r.pepp) + '</b></td><td><b>' + fx2(r.margin) + '</b></td><td><b>' + fx2(r.notional) + '</b></td><td></td></tr></table></div>';
             return h;
         }
         function calcPanelHtml() {
-            var P = _plan, inp = function(k, w) { return '<input id="pl-' + k + '" type="number" step="any" value="' + (P[k] != null ? P[k] : '') + '" oninput="window._chartPlan(\'' + k + '\')" style="width:' + (w || 90) + 'px;background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;">'; };
+            var P = _plan, st = 'background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;text-align:right;';
+            var inp = function(id, v, w, ph) { return '<input id="' + id + '" inputmode="decimal" placeholder="' + (ph || '') + '" value="' + (v == null ? '' : v) + '" oninput="window._chartPlan(\'' + id + '\')" style="width:' + (w || 90) + 'px;' + st + '">'; };
             var row = function(l, c) { return '<div class="kv"><span>' + l + '</span><span>' + c + '</span></div>'; };
-            var h = '<div class="pt">Calculadora · ' + _currentSymbol + '</div><div class="ps">Activo libre: simula una operación y dibuja entradas, TP y liquidación en el gráfico. No toca tus operaciones.</div>';
-            h += '<div class="sec"><div class="sh">Parámetros</div>';
-            h += row('Dirección', '<select id="pl-side" onchange="window._chartPlan(\'side\')" style="background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;"><option' + (P.side === 'LONG' ? ' selected' : '') + '>LONG</option><option' + (P.side === 'SHORT' ? ' selected' : '') + '>SHORT</option></select>');
-            h += row('Precio de entrada', inp('entry', 110).replace('value="' + (P.entry || '') + '"', 'placeholder="' + (livePx() ? fmtP(livePx()) : 'precio') + '" value="' + (P.entry || '') + '"'));
-            h += row('Capital (USDT)', inp('cap')) + row('Apalancamiento', inp('lev', 60) + ' x') + row('Valor de la bala (USDT)', inp('bullet'));
-            h += row('Escenario (DCA ejecutados)', '<select id="pl-upto" onchange="window._chartPlan(\'upto\')" style="background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.4rem;">' + ['Solo entrada', 'Hasta −5%', 'Hasta −10%', 'Hasta −15%', 'Hasta −20%'].map(function(t, i) { return '<option value="' + i + '"' + (String(P.upto) === String(i) ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>');
-            h += row('Stop loss % (opcional)', inp('sl', 70)) + '</div>';
-            h += '<div class="sec"><div class="sh">Take profits (% de precio desde el PEPP · % de la posición que cierra)</div>';
-            [1, 2, 3].forEach(function(i) { h += row('TP' + i, inp('tp' + i, 60) + ' % · ' + inp('tp' + i + 's', 60) + ' %'); });
-            h += '</div><div id="pl-out">' + planOut() + '</div>';
+            var sel = function(id, opts, cur) { return '<select id="' + id + '" onchange="window._chartPlan(\'' + id + '\')" style="' + st + '">' + opts.map(function(o) { return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
+            var px = livePx();
+            var h = '<div class="pt">Calculadora · ' + _currentSymbol + '</div><div class="ps">Activo libre: calcula una posición y dibuja PEPP, liquidación, TP y SL en el gráfico. No toca tus operaciones. Precio actual: ' + (px ? fmtP(px) : '—') + '</div>';
+            h += '<div class="sec"><div class="sh">Dirección y apalancamiento</div>' + row('Dirección', sel('pl-dir', [['Long', '▲ Long'], ['Short', '▼ Short']], P.dir)) + row('Apalancamiento', inp('pl-lev', P.lev, 60, '10') + ' x') + '</div>';
+            h += '<div class="sec"><div class="sh">Entradas (precio y margen en USDT)</div>';
+            P.entries.forEach(function(e, i) { h += row(i ? 'DCA ' + (i + 1) : 'Entrada', inp('pl-ep-' + i, e.price, 90, 'precio') + ' ' + inp('pl-em-' + i, e.margin, 70, 'margen') + (i ? ' <button class="cb" onclick="window._chartPlanDel(' + i + ')">✕</button>' : '')); });
+            h += '<div style="margin-top:0.4rem;"><button class="cb" onclick="window._chartPlanAdd()">+ Añadir DCA</button> <button class="cb" onclick="window._chartPlanPx()">Usar precio actual en la última</button></div></div>';
+            h += '<div class="sec"><div class="sh">PEPP</div>' + row('Cómo se calcula', sel('pl-peppMode', [['exact', 'Exacto de exchange'], ['cap', 'Ponderado por capital']], P.peppMode)) + row('PEPP manual (opcional)', inp('pl-peppMan', P.peppMan, 110, 'precio del exchange')) + '</div>';
+            h += '<div class="sec"><div class="sh">Take profits (precio y % de la posición a cerrar)</div>';
+            P.tps.forEach(function(t, i) { h += row('TP' + (i + 1), inp('pl-tp-' + i, t.price, 90, 'precio') + ' ' + inp('pl-tpp-' + i, t.pct, 55, '%')); });
+            h += '</div><div class="sec"><div class="sh">Riesgo</div>' + row('Stop loss (precio)', inp('pl-sl', P.sl, 110, '—')) + row('Margen adicional (USDT)', inp('pl-extra', P.extra, 90, '0')) + row('Capital de la cuenta (opcional)', inp('pl-acc', P.acc, 90, 'para % de riesgo')) + row('Objetivo Rescue DCA (% pérdida)', inp('pl-rescue', P.rescue, 60, '5')) + '</div>';
+            h += '<div style="margin-top:0.6rem;"><button class="cb" onclick="window._chartPlanReset()">Vaciar</button></div>';
+            h += '<div id="pl-out">' + planOut() + '</div>';
             return h;
         }
         function planLines() {
-            var R = _planRes; if (!R || R.err || !_series) return;
+            var M = _planRes; if (!M || !M.r || !_series) return; var r = M.r;
             var pl = function(price, color, title, style, w) { if (price && isFinite(price) && price > 0) _plines.push(_series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
-            R.steps.forEach(function(s, i) { if (i <= R.sc) pl(s.price, '#F4D896', i ? 'DCA' + i : 'Entrada', i ? 2 : 0); });
-            pl(R.S.pepp, '#7C9DD4', 'PEPP', 0);
-            pl(R.S.liq, '#E89BA5', 'LIQ', 0);
-            R.tps.forEach(function(t) { pl(t.price, '#88D498', 'TP' + t.i, 2, 2); });
-            if (R.slPx) pl(R.slPx, '#ff4d6a', 'SL', 2);
+            r.entries.forEach(function(e, i) { pl(e.price, '#F4D896', i ? 'DCA' + (i + 1) : 'Entrada', 2); });
+            pl(r.pepp, '#7C9DD4', 'PEPP', 0);
+            if (r.liq) pl(r.liq, '#E89BA5', 'LIQ', 0);
+            r.tps.forEach(function(t, i) { if (t) pl(t.price, '#88D498', 'TP' + (i + 1), 2, 2); });
+            if (r.sl) pl(r.sl.price, '#ff4d6a', 'SL', 2);
         }
+        function planSave() { try { localStorage.setItem('tm_calc_plan', JSON.stringify(_plan)); } catch (e) {} }
         function runPlan() { var o = $('pl-out'); if (o) o.innerHTML = planOut(); else planOut(); drawLines(); }
         window._chartTab = function(t) { _panelTab = t; if (t === 'calc') planOut(); drawLines(); _panelDirty = false; renderPanel(); };
-        window._chartPlan = function(k) {
-            var el = $('pl-' + k); if (el) _plan[k] = el.value;
-            if (k === 'side' || k === 'upto') { runPlan(); return; }
-            runPlan();
+        window._chartPlan = function(id) {
+            var el = $(id); if (!el) return; var v = el.value, m;
+            if (id === 'pl-dir') _plan.dir = v; else if (id === 'pl-peppMode') _plan.peppMode = v;
+            else if ((m = id.match(/^pl-ep-(\d+)$/))) _plan.entries[+m[1]].price = v;
+            else if ((m = id.match(/^pl-em-(\d+)$/))) _plan.entries[+m[1]].margin = v;
+            else if ((m = id.match(/^pl-tp-(\d+)$/))) _plan.tps[+m[1]].price = v;
+            else if ((m = id.match(/^pl-tpp-(\d+)$/))) _plan.tps[+m[1]].pct = v;
+            else _plan[id.slice(3)] = v;
+            planSave(); runPlan();
         };
+        window._chartPlanAdd = function() { if (_plan.entries.length < 12) _plan.entries.push({ price: '', margin: '' }); planSave(); renderPanel(); };
+        window._chartPlanDel = function(i) { _plan.entries.splice(i, 1); planSave(); renderPanel(); };
+        window._chartPlanPx = function() { var px = livePx(); if (px) _plan.entries[_plan.entries.length - 1].price = String(px); planSave(); renderPanel(); };
+        window._chartPlanReset = function() { if (!confirm('¿Vaciar los datos de la calculadora?')) return; _plan = { dir: 'Long', lev: '10', entries: [{ price: '', margin: '' }], peppMode: 'exact', peppMan: '', tps: [{ price: '', pct: '30' }, { price: '', pct: '40' }, { price: '', pct: '30' }], sl: '', extra: '', acc: '', rescue: '5' }; planSave(); renderPanel(); };
         var _panelDirty = false;
         function renderPanel() {
             var p = $('chart-panel'); if (!p) return;
