@@ -1848,19 +1848,20 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 setShowAddAsset(true);
             };
 
-            const handleLogin = async (e) => {
-                e.preventDefault();
+            const handleLogin = async (e, forcedUser) => {
+                // forcedUser: cambio de cuenta desde el selector (solo cuentas con can_switch), sin pedir clave
+                if (e && e.preventDefault) e.preventDefault();
                 setAuthError('');
                 
                 try {
                     // Query app_users table (using supabaseAdmin to bypass RLS)
-                    const { data, error } = await supabaseAdmin
+                    let userQuery = supabaseAdmin
                         .from('app_users')
                         .select('*')
-                        .eq('username', email.trim())
-                        .eq('password', password)
-                        .eq('active', true)
-                        .single();
+                        .eq('username', forcedUser || email.trim())
+                        .eq('active', true);
+                    if (!forcedUser) userQuery = userQuery.eq('password', password);
+                    const { data, error } = await userQuery.single();
                     
                     if (error || !data) {
                         setAuthError('Usuario o contraseña incorrectos');
@@ -1869,7 +1870,9 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     
                     // Guardar usuario si rememberUser está activo
                     try {
-                        if (rememberUser) {
+                        if (forcedUser) {
+                            // cambio de cuenta: no tocar el usuario recordado
+                        } else if (rememberUser) {
                             localStorage.setItem('tm_saved_user', email.trim());
                         } else {
                             localStorage.removeItem('tm_saved_user');
@@ -1889,6 +1892,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                         email: data.display_name || data.username,
                         username: data.username,
                         role: data.role,
+                        can_switch: !!data.can_switch,
                         display_name: data.display_name,
                         company_name: data.company_name || '',
                         total_capital: parseFloat(data.total_capital || 98500),
@@ -2022,6 +2026,60 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 setCurrentView('dashboard');
                 setConnectionStatus('Desconectado');
             };
+
+            // ===== SELECTOR DE CUENTA (solo usuarios con can_switch) =====
+            // Cambio seguro: cierra sesion, borra la sesion guardada y recarga la pagina completa.
+            // Al recargar, entra directamente con la cuenta elegida (sin mezclar estado en memoria).
+            useEffect(() => {
+                let to = null;
+                try { to = sessionStorage.getItem('tm_switch_to'); sessionStorage.removeItem('tm_switch_to'); } catch(e) {}
+                if (to) handleLogin(null, to);
+            }, []);
+
+            // Etiqueta fija con la cuenta activa (siempre visible) + selector si el usuario puede cambiar
+            useEffect(() => {
+                const ID = 'tm-acct-switcher';
+                const old = document.getElementById(ID);
+                if (old) old.remove();
+                if (!user || !user.username || !user.can_switch) return;
+                let cancelled = false;
+                const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899'];
+                let h = 0;
+                for (const ch of user.username) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+                const color = palette[h % palette.length];
+                const box = document.createElement('div');
+                box.id = ID;
+                box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99999;display:flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:#1a1d29;color:#E8ECEF;border:2px solid ' + color + ';font:600 12px system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.4)';
+                const label = document.createElement('span');
+                label.textContent = '\uD83D\uDC64 ' + user.username;
+                box.appendChild(label);
+                document.body.appendChild(box);
+                (async () => {
+                    try {
+                        const { data, error } = await supabaseAdmin.from('app_users')
+                            .select('username').eq('switch_target', true).eq('active', true).order('username');
+                        if (error || cancelled || !data) return;
+                        const others = data.map(r => r.username).filter(n => n !== user.username);
+                        if (!others.length) return;
+                        const sel = document.createElement('select');
+                        sel.style.cssText = 'background:#252836;color:#E8ECEF;border:1px solid #3a3f52;border-radius:6px;font:12px system-ui,sans-serif;padding:2px 4px';
+                        const ph = document.createElement('option');
+                        ph.value = ''; ph.textContent = 'Cambiar de cuenta...';
+                        sel.appendChild(ph);
+                        others.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+                        sel.onchange = () => {
+                            const to = sel.value;
+                            if (!to) return;
+                            if (confirm('\u00BFCambiar a la cuenta "' + to + '"?\nSe cerrar\u00E1 la sesi\u00F3n actual y se recargar\u00E1 la p\u00E1gina.')) {
+                                try { sessionStorage.setItem('tm_switch_to', to); localStorage.removeItem('tm_session'); } catch(e) {}
+                                location.reload();
+                            } else { sel.value = ''; }
+                        };
+                        box.appendChild(sel);
+                    } catch (err) { /* columna switch_target aun no creada: sin selector */ }
+                })();
+                return () => { cancelled = true; box.remove(); };
+            }, [user && user.username, user && user.can_switch]);
 
             // ===== USER MANAGEMENT (admin only) =====
             const loadAppUsers = async () => {
