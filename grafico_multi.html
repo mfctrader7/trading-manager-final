@@ -281,7 +281,7 @@
   var IVS = [['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1D','1d'],['3D','3d'],['1W','1w']];
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
-  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vph: 0, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
+  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
   var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
@@ -546,7 +546,9 @@
   /* ===== Indicadores: cruces EMA 12/25 y VPRF mensual/anual (mismo cálculo que el gráfico del sistema) ===== */
   var VP_CFG = {
     m: { name: 'VPRF Mensual', tag: 'M', lower: '1h', rows: 1000, va: 70, widthDays: 30, widthPct: 45, poc: '#EF5350', vah: '#FB8C00', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['4h', '1d', '3d', '1w'] },
-    a: { name: 'VPRF Anual', tag: 'A', lower: '1d', rows: 1000, va: 70, widthDays: 365, widthPct: 45, poc: '#EF5350', vah: '#E53935', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1d', '3d', '1w'] }
+    a: { name: 'VPRF Anual', tag: 'A', lower: '1d', rows: 1000, va: 70, widthDays: 365, widthPct: 45, poc: '#EF5350', vah: '#E53935', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1d', '3d', '1w'] },
+    w: { name: 'VPRF Semanal', tag: 'S', lower: '15m', rows: 1000, va: 70, widthDays: 7, widthPct: 45, poc: '#EF5350', vah: '#AB47BC', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['5m', '15m', '1h', '4h'] },
+    d: { name: 'VPRF Diario', tag: 'D', lower: '5m', rows: 1000, va: 70, widthDays: 1, widthPct: 45, poc: '#EF5350', vah: '#FFCA28', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1m', '5m', '15m', '1h'] }
   };
         function profileOf(d, cfg, start, end, pstart) {
             var cur = d.filter(function(c) { return c.time >= start && c.time < end; });
@@ -585,12 +587,16 @@
             return { poc: poc, vah: vah, val: val, start: start, end: end, hi: hi, lo: lo, groups: groups, gmax: gmax, partial: partial, candles: cur.length };
         }
         function periodStart(kind, k) {
-            var now = new Date(), y = now.getUTCFullYear(), mo = now.getUTCMonth();
-            return kind === 'a' ? Date.UTC(y - k, 0, 1) / 1000 : Date.UTC(y, mo - k, 1) / 1000;
-        }
-        async function calcVPRF(kind, sym, N) {
+    var now = new Date(), y = now.getUTCFullYear(), mo = now.getUTCMonth(), dd = now.getUTCDate();
+    if (kind === 'a') return Date.UTC(y - k, 0, 1) / 1000;
+    if (kind === 'm') return Date.UTC(y, mo - k, 1) / 1000;
+    if (kind === 'd') return Date.UTC(y, mo, dd - k) / 1000;
+    var dow = (now.getUTCDay() + 6) % 7;                       // semana desde el lunes 00:00 UTC
+    return Date.UTC(y, mo, dd - dow - 7 * k) / 1000;
+  }
+  async function calcVPRF(kind, sym, N) {
             var cfg = VP_CFG[kind];
-            var perSec = kind === 'a' ? 365 * 86400 : 31 * 86400;
+            var perSec = kind === 'a' ? 365 * 86400 : kind === 'm' ? 31 * 86400 : kind === 'w' ? 7 * 86400 : 86400;
             var res = await loadCandles(sym, cfg.lower, Math.ceil(((N + 2) * perSec) / (STEP[cfg.lower] || 3600)));
             if (!res || !res.candles.length) return null;
             var d = res.candles;
@@ -696,7 +702,7 @@
     if (cfg.cross) {
       try { series.attachPrimitive(makeCrossPrimitive(p, calcCrosses(p.candles), cfg.crossCirc)); } catch (e) { console.warn('cruces', e); }
     }
-    ['m', 'a'].forEach(function (k) {
+    ['m', 'a', 'w', 'd'].forEach(function (k) {
       if (!cfg['vp' + k] || VP_CFG[k].vis.indexOf(cfg.iv) < 0) return;
       getVP(k, S.symbol, cfg.vph || 0).then(function (vp) {
         if (!vp || tok !== p.token || p.series !== series) return;
@@ -778,6 +784,8 @@
       '<label class="sub"><input type="checkbox" data-k="crossCirc"' + ck(c.crossCirc) + '> Solo círculos</label><hr>' +
       '<label><input type="checkbox" data-k="vpm"' + ck(c.vpm) + '> VPRF Mensual <span class="mut">(4h–1W)</span></label>' +
       '<label><input type="checkbox" data-k="vpa"' + ck(c.vpa) + '> VPRF Anual <span class="mut">(1D–1W)</span></label>' +
+      '<label><input type="checkbox" data-k="vpw"' + ck(c.vpw) + '> VPRF Semanal <span class="mut">(5m–4h)</span></label>' +
+      '<label><input type="checkbox" data-k="vpd"' + ck(c.vpd) + '> VPRF Diario <span class="mut">(1m–1h)</span></label>' +
       '<label class="sub">Perfiles anteriores <select data-k="vph">' + [0, 1, 2, 3, 6, 12].map(function (n) { return '<option value="' + n + '"' + (n === (c.vph || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label><hr>' +
       '<label><input type="checkbox" data-k="fibo"' + ck(c.fibo) + '> Fibonacci automático</label>' +
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
