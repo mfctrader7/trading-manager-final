@@ -51,6 +51,7 @@
     <span class="grp"><span class="mut">Diseño</span>
       <button class="btn" data-l="1">1</button><button class="btn" data-l="2">2</button><button class="btn" data-l="3">3</button></span>
     <label class="grp" style="cursor:pointer"><input type="checkbox" id="sync"> <span>Cursor sincronizado</span></label>
+    <label class="grp" style="cursor:pointer" title="Mueve la vela en curso y añade velas nuevas cada pocos segundos (solo con esta pestaña visible)"><input type="checkbox" id="auto"> <span>Actualizar solo</span> <span class="mut" id="upd"></span></label>
     <label class="grp" style="cursor:pointer" title="Dibuja PEPP, liquidación y TPs de tus operaciones abiertas de este activo"><input type="checkbox" id="ops"> <span>Mis operaciones</span> <span class="mut" id="opsinfo"></span></label>
     <span class="grp"><span class="mut">Herramientas</span>
       <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><select class="btn" id="fscope" title="Dónde se verá el Fibo que dibujes a partir de ahora"><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
@@ -284,7 +285,7 @@
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
   function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
-  var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
+  var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, auto: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
     if (saved) {
@@ -292,6 +293,7 @@
       if (saved.symbol) S.symbol = String(saved.symbol).toUpperCase();
       if (typeof saved.sync === 'boolean') S.sync = saved.sync;
       if (typeof saved.ops === 'boolean') S.ops = saved.ops;
+      if (typeof saved.auto === 'boolean') S.auto = saved.auto;
       if (Array.isArray(saved.panes)) saved.panes.slice(0, 3).forEach(function (p, i) { if (p) S.panes[i] = Object.assign(defPane('1d'), p, { ema: Object.assign({ 12: false, 25: false, 200: false }, p.ema || {}) }); });
     }
   } catch (e) {}
@@ -692,14 +694,14 @@
     var sp = (xa - xb) / Math.max(1, Math.min(100, nL));
     return { nL: nL, sp: sp, xAt: function (l) { return xa - (nL - l) * sp; } };
   }
-  function makeCrossPrimitive(p, crosses, circlesOnly) {
+  function makeCrossPrimitive(p, circlesOnly) {
     var ch = null, sr = null;
     var renderer = { draw: function (target) {
       if (!ch || !sr) return;
       target.useMediaCoordinateSpace(function (scope) {
         var xm = xMapper(p, ch); if (!xm) return;
         var H = scope.mediaSize.height, W = scope.mediaSize.width, ctx = scope.context;
-        crosses.forEach(function (c) {
+        (p.crossList || []).forEach(function (c) {
           var x = xm.xAt(c.i); if (x < -10 || x > W + 10) return;
           var col = c.bull ? '#00c9a7' : '#ff4d6a';
           ctx.strokeStyle = col; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([]);
@@ -759,7 +761,7 @@
   }
   function attachIndicators(p, series, cfg, tok) {
     if (cfg.cross) {
-      try { series.attachPrimitive(makeCrossPrimitive(p, calcCrosses(p.candles), cfg.crossCirc)); } catch (e) { console.warn('cruces', e); }
+      try { p.crossList = calcCrosses(p.candles); series.attachPrimitive(makeCrossPrimitive(p, cfg.crossCirc)); } catch (e) { console.warn('cruces', e); }
     }
     ['m', 'a', 'w', 'd'].forEach(function (k) {
       if (!cfg['vp' + k] || VP_CFG[k].vis.indexOf(cfg.iv) < 0) return;
@@ -820,6 +822,49 @@
     }, 'image/png');
   }
 
+
+  /* ===== Actualización automática (vela en curso y velas nuevas) ===== */
+  var AUTO_MS = 10000, autoBusy = false;
+  function applyCandles(p, got) {
+    var cfg = S.panes[p.idx], cs = p.candles, changed = false;
+    got.forEach(function (c) {
+      var last = cs[cs.length - 1]; if (!last || c.time < last.time) return;
+      if (c.time === last.time) cs[cs.length - 1] = c; else cs.push(c);
+      try { p.series.update({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }); changed = true; } catch (e) {}
+    });
+    if (!changed) return;
+    var n = cs.length, closes = cs.map(function (c) { return c.close; });
+    [12, 25, 200].forEach(function (k) {
+      var l = p.emaLines && p.emaLines[k]; if (!l || !cfg.ema[k]) return;
+      var e = ema(closes, k);
+      for (var i = Math.max(0, n - 4); i < n; i++) { try { l.update({ time: cs[i].time, value: e[i] }); } catch (x) {} }
+    });
+    if (cfg.cross) { try { p.crossList = calcCrosses(cs); } catch (e) {} }
+  }
+  async function autoTick() {
+    if (!S.auto || document.hidden || autoBusy) return;
+    var live = PN.filter(function (p) { return p.chart && p.series && p.candles.length; });
+    if (!live.length) return;
+    autoBusy = true;
+    try {
+      var sym = S.symbol, byIv = {};
+      live.forEach(function (p) { var iv = S.panes[p.idx].iv; (byIv[iv] = byIv[iv] || []).push(p); });
+      for (var iv in byIv) {
+        var step = STEP[iv] || 86400, minLast = Infinity;
+        byIv[iv].forEach(function (p) { minLast = Math.min(minLast, p.candles[p.candles.length - 1].time); });
+        var from = (minLast - 3 * step) * 1000;
+        var got = await fetchBingx(sym, iv, from);
+        if (!got || !got.length) got = await fetchBinanceR(sym, iv, from);
+        if (sym !== S.symbol) return;
+        if (!got || !got.length) continue;
+        byIv[iv].forEach(function (p) { if (p.chart && p.series) applyCandles(p, got); });
+      }
+      var d = new Date(), z = function (x) { return (x < 10 ? '0' : '') + x; };
+      $('upd').textContent = '(' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ')';
+    } catch (e) { console.warn('[auto]', e); }
+    finally { autoBusy = false; }
+  }
+
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
@@ -847,9 +892,11 @@
     var prec = precOf(candles[candles.length - 1].close);
     series.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
     series.setData(candles);
+    p.emaLines = {};
     [12, 25, 200].forEach(function (n) {
       if (!cfg.ema[n]) return;
       var l = chart.addLineSeries({ color: EMA_COLS[n], lineWidth: 1, priceLineVisible: false, lastValueVisible: true, title: 'EMA' + n, crosshairMarkerVisible: false });
+      p.emaLines[n] = l;
       var e = ema(candles.map(function (c) { return c.close; }), n);
       l.setData(candles.map(function (c, i) { return { time: c.time, value: e[i] }; }));
     });
@@ -979,6 +1026,10 @@
       if (e.key !== 'Escape') return;
       if (PEND || MEAS) { PEND = null; MEAS = null; redrawAll(); } else if (TOOL !== 'cur') setTool('cur');
     });
+    var au = $('auto'); au.checked = S.auto;
+    au.onchange = function () { S.auto = au.checked; save(); if (!S.auto) $('upd').textContent = ''; else autoTick(); };
+    setInterval(autoTick, AUTO_MS);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) autoTick(); });
     var op = $('ops'); op.checked = S.ops; op.onchange = function () { S.ops = op.checked; save(); if (!S.ops) setOpsInfo(''); PN.forEach(drawOps); };
     var sy = $('sync'); sy.checked = S.sync; sy.onchange = function () { S.sync = sy.checked; save(); if (!S.sync) PN.forEach(function (o) { try { o.chart && o.chart.clearCrosshairPosition(); } catch (e) {} }); };
     document.querySelectorAll('#top [data-l]').forEach(function (b) { b.onclick = function () { setLayout(+b.getAttribute('data-l')); }; });
