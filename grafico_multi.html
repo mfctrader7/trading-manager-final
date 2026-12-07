@@ -286,7 +286,7 @@
   var IVS = [['1m','1m'],['3m','3m'],['5m','5m'],['15m','15m'],['30m','30m'],['1h','1h'],['4h','4h'],['1D','1d'],['3D','3d'],['1W','1w']];
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
-  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, osc: 'none', ses: false, sesh: 0, sesm: 'bolsa', liq: false, liqT: [true, true, true, true, true], fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
+  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, osc: 'none', bos: false, bosT: [true, false, false, false, false], ses: false, sesh: 0, sesm: 'bolsa', liq: false, liqT: [true, true, true, true, true], fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
   var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, auto: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
@@ -945,7 +945,93 @@
     return { attached: function (pr) { ch = pr.chart; sr = pr.series; p.liqReq = pr.requestUpdate; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () { p.liqReq = null; }, paneViews: function () { return [view]; }, updateAllViews: function () {} };
   }
 
+  /* ===== Estructura de mercado: BOS / CHoCH (pivotes de 5 velas, rotura por cierre) ===== */
+  var BOS_TFS = [['own', 'Este TF'], ['15m', '15m'], ['1h', '1h'], ['4h', '4h'], ['1d', '1D']];
+  var BOS = { len: 5, max: 10 };
+  var BOS_UP = '#7BC8A4', BOS_DN = '#E89BA5';
+  var BOSC = {};
+  function bosCompute(cs) {
+    var n = cs.length, L = BOS.len, ev = [], hi = null, lo = null, trend = 0;
+    for (var i = 0; i < n; i++) {
+      var j = i - L;
+      if (j >= L) {
+        var ph = true, pl = true;
+        for (var k = j - L; k <= j + L; k++) {
+          if (k === j) continue;
+          if (k < j ? cs[k].high >= cs[j].high : cs[k].high > cs[j].high) ph = false;
+          if (k < j ? cs[k].low <= cs[j].low : cs[k].low < cs[j].low) pl = false;
+        }
+        if (ph) hi = { price: cs[j].high, t: cs[j].time, done: false };
+        if (pl) lo = { price: cs[j].low, t: cs[j].time, done: false };
+      }
+      var c = cs[i].close;
+      if (hi && !hi.done && c > hi.price) {
+        hi.done = true; ev.push({ up: true, choch: trend === -1, price: hi.price, t0: hi.t, t1: cs[i].time }); trend = 1;
+      }
+      if (lo && !lo.done && c < lo.price) {
+        lo.done = true; ev.push({ up: false, choch: trend === 1, price: lo.price, t0: lo.t, t1: cs[i].time }); trend = -1;
+      }
+    }
+    return ev.slice(-BOS.max);
+  }
+  async function bosLoad(p, cfg) {
+    var flt = cfg.bosT || [true, false, false, false, false], out = [];
+    for (var q = 0; q < BOS_TFS.length; q++) {
+      if (flt[q] === false || (!flt[q])) continue;
+      var tf = BOS_TFS[q][0], own = tf === 'own', iv = own ? cfg.iv : tf;
+      if (!own && (STEP[iv] < STEP[cfg.iv] || (iv === cfg.iv && flt[0]))) continue;                  // solo TF iguales o mayores al del gráfico
+      var cs = p.candles;
+      if (!own) {
+        var key = S.symbol + '|' + iv, hit = BOSC[key];
+        if (hit && Date.now() - hit.at < 60000) cs = hit.cs;
+        else { try { var r = await loadCandles(S.symbol, iv); cs = r && r.candles ? r.candles : []; BOSC[key] = { at: Date.now(), cs: cs }; } catch (e) { cs = []; } }
+      }
+      if (cs.length < 2 * BOS.len + 3) continue;
+      var evs = bosCompute(cs), step = STEP[iv];
+      evs.forEach(function (e) { e.tf = own || iv === cfg.iv ? '' : (BOS_TFS[q][1]); e.t1 += own ? 0 : step; });
+      out = out.concat(evs);
+    }
+    return out;
+  }
+  function bosRefresh(p) {
+    var cfg = S.panes[p.idx]; if (!cfg.bos || !p.bosEv || !(cfg.bosT || [])[0]) return;
+    bosLoad(p, cfg).then(function (ev) { p.bosEv = ev; if (p.bosReq) p.bosReq(); });
+  }
+  function makeBosPrimitive(p) {
+    var ch = null, sr = null;
+    var renderer = { draw: function (target) {
+      if (!ch || !sr || !p.bosEv || !p.candles.length) return;
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, W = scope.mediaSize.width, xm = xMapper(p, ch); if (!xm) return;
+        ctx.font = '10px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+        p.bosEv.forEach(function (e) {
+          var y = sr.priceToCoordinate(e.price); if (y == null) return;
+          var x0 = xm.xAt(tToIdx(p, e.t0)), x1 = xm.xAt(tToIdx(p, e.t1));
+          if (x1 < 0 || x0 > W) return;
+          x0 = Math.max(0, x0); x1 = Math.min(W, x1); if (x1 - x0 < 2) return;
+          var col = e.up ? BOS_UP : BOS_DN;
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1; ctx.globalAlpha = 0.9;
+          ctx.setLineDash(e.choch ? [] : [3, 3]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
+          var txt = (e.choch ? 'CHoCH' : 'BOS') + (e.tf ? ' ' + e.tf : '');
+          var tw = ctx.measureText(txt).width;
+          if (x1 - x0 > tw + 6) ctx.fillText(txt, (x0 + x1) / 2, e.up ? y - 7 : y + 8);
+          ctx.globalAlpha = 1;
+        });
+      });
+    } };
+    var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
+    return { attached: function (pr) { ch = pr.chart; sr = pr.series; p.bosReq = pr.requestUpdate; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () { p.bosReq = null; }, paneViews: function () { return [view]; } };
+  }
+
   function attachIndicators(p, series, cfg, tok) {
+    if (cfg.bos) {
+      p.bosEv = null;
+      bosLoad(p, cfg).then(function (ev) {
+        if (tok !== p.token || p.series !== series) return;
+        p.bosEv = ev;
+        try { series.attachPrimitive(makeBosPrimitive(p)); } catch (e) { console.warn('bos', e); }
+      });
+    }
     if (cfg.liq) {
       p.liqZones = null; p.liqData = null;
       liqLoad(p, cfg).then(function (data) {
@@ -1055,6 +1141,7 @@
     if (cfg.cross) { try { p.crossList = calcCrosses(cs); } catch (e) {} }
     if (cfg.liq) liqRefresh(p);
     if (p.oscA) oscRefresh(p);
+    if (cfg.bos) bosRefresh(p);
   }
   async function autoTick() {
     if (!S.auto || document.hidden || autoBusy) return;
@@ -1262,6 +1349,11 @@
         return '<span title="' + t[2] + '" style="display:inline-flex;align-items:center;gap:2px"><input type="checkbox" data-k="liqT' + t[0] + '"' + (on ? ' checked' : '') + '><i style="width:9px;height:9px;border-radius:2px;background:' + t[1] + ';display:inline-block"></i></span>';
       }).join('') + '</label>' +
       '<label class="sub"><input type="checkbox" data-k="liqLbl"' + ck(c.liqLbl !== false) + '> Mostrar etiquetas</label><hr>' +
+      '<label><input type="checkbox" data-k="bos"' + ck(c.bos) + '> Estructura BOS / CHoCH</label>' +
+      '<label class="sub" style="gap:8px;flex-wrap:wrap">' + BOS_TFS.map(function (t, qi) {
+        var on = (c.bosT || [])[qi] === true;
+        return '<span style="display:inline-flex;align-items:center;gap:3px"><input type="checkbox" data-k="bosT' + qi + '"' + (on ? ' checked' : '') + '>' + t[1] + '</span>';
+      }).join('') + '</label><hr>' +
       '<label><input type="checkbox" data-k="fibo"' + ck(c.fibo) + '> Fibonacci automático</label>' +
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub"><input type="checkbox" data-k="retr"' + ck(c.retr) + '> Retrocesos</label>' +
@@ -1314,7 +1406,7 @@
           var t = ev.target, k = t.getAttribute('data-k'); if (!k) return;
           var c = S.panes[i];
           if (k === 'ema12') c.ema[12] = t.checked; else if (k === 'ema25') c.ema[25] = t.checked; else if (k === 'ema200') c.ema[200] = t.checked;
-          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else if (/^liqT[0-4]$/.test(k)) { c.liqT = (c.liqT || [true, true, true, true, true]).slice(); c.liqT[+k.charAt(4)] = t.checked; } else if (k === 'sesh') c.sesh = parseInt(t.value, 10) || 0; else if (k === 'sesm') c.sesm = t.value; else if (k === 'osc') c.osc = t.value; else c[k] = t.checked;
+          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else if (/^liqT[0-4]$/.test(k)) { c.liqT = (c.liqT || [true, true, true, true, true]).slice(); c.liqT[+k.charAt(4)] = t.checked; } else if (k === 'sesh') c.sesh = parseInt(t.value, 10) || 0; else if (k === 'sesm') c.sesm = t.value; else if (k === 'osc') c.osc = t.value; else if (/^bosT[0-4]$/.test(k)) { c.bosT = (c.bosT || [true, false, false, false, false]).slice(); c.bosT[+k.charAt(4)] = t.checked; } else c[k] = t.checked;
           save(); renderPane(p);
         };
       })(i);
