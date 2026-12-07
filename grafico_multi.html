@@ -53,7 +53,7 @@
     <label class="grp" style="cursor:pointer"><input type="checkbox" id="sync"> <span>Cursor sincronizado</span></label>
     <label class="grp" style="cursor:pointer" title="Dibuja PEPP, liquidación y TPs de tus operaciones abiertas de este activo"><input type="checkbox" id="ops"> <span>Mis operaciones</span> <span class="mut" id="opsinfo"></span></label>
     <span class="grp"><span class="mut">Herramientas</span>
-      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
+      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     <span class="sp"></span>
     <span class="mut" id="who"></span>
     <button class="btn" id="fs">Pantalla completa</button>
@@ -67,7 +67,7 @@
   'use strict';
   /* ===== Código reutilizado del gráfico del sistema (velas, caché, Fibonacci, EMA) ===== */
         var STEP = {'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'1M':2592000};
-        var TARGET = {'1m':500,'5m':500,'15m':500,'30m':1000,'1h':1800,'2h':1500,'4h':2000,'8h':2000,'12h':2000,'1d':3000,'3d':1000,'1w':1000,'1M':200};
+        var TARGET = {'1m':2000,'5m':1500,'15m':1500,'30m':1000,'1h':1800,'2h':1500,'4h':2000,'8h':2000,'12h':2000,'1d':3000,'3d':1000,'1w':1000,'1M':200};
         function idb() { return new Promise(function(res) { try { var r = indexedDB.open('tm_chart', 1); r.onupgradeneeded = function() { r.result.createObjectStore('c'); }; r.onsuccess = function() { res(r.result); }; r.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheDel(k) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').delete(k); } catch (e) {} }
@@ -436,6 +436,28 @@
     var dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / L)) : 0;
     var qx = a.x + t * dx, qy = a.y + t * dy; return Math.hypot(px - qx, py - qy);
   }
+  var FB_RET = [0.236, 0.382, 0.5, 0.618, 0.786], FB_EXT = [1.25, 1.5, 1.618], FB_MIR = [0.25, 0.5, 0.618];
+  function fiboLevels(d) {
+    var A = d.a.p, B = d.b.p, up = B >= A, cMain = up ? '#089981' : '#F23645', cMir = up ? '#F23645' : '#089981', out = [];
+    var P = function (l) { return A + (B - A) * l; };
+    out.push({ p: P(0), name: '0', col: '#B2B5BE', al: 1 }, { p: P(1), name: '1', col: '#B2B5BE', al: 1 });
+    FB_RET.forEach(function (r) { out.push({ p: P(1 - r), name: 'R ' + (r * 100).toFixed(1).replace(/\.0$/, '') + '%', col: '#787B86', al: 0.8 }); });
+    FB_EXT.forEach(function (x) { out.push({ p: P(x), name: (up ? '▲ ' : '▼ ') + x, col: cMain, al: 1 }); });
+    FB_MIR.forEach(function (x) { out.push({ p: P(-x), name: (up ? '▼ ' : '▲ ') + '-' + x, col: cMir, al: 1 }); });
+    return out;
+  }
+  function snapPt(p, pt, point) {
+    // se ajusta al máximo o mínimo de la vela cercana (si queda a menos de 14 px)
+    var c = p.candles; if (!c.length) return pt;
+    var l = tToIdx(p, pt.t), i = Math.max(0, Math.min(c.length - 1, Math.round(l))), best = null, bd = 14;
+    for (var j = Math.max(0, i - 1); j <= Math.min(c.length - 1, i + 1); j++) {
+      [c[j].high, c[j].low].forEach(function (pr) {
+        var y = p.series.priceToCoordinate(pr); if (y == null) return;
+        var dist = Math.abs(y - point.y); if (dist < bd) { bd = dist; best = { t: c[j].time, p: pr }; }
+      });
+    }
+    return best || pt;
+  }
   function makeDrawPrimitive(p) {
     var renderer = { draw: function (target) {
       if (!p.chart || !p.series) return;
@@ -461,6 +483,22 @@
           var pa = ptToXY(p, PEND.a), pb = ptToXY(p, PEND.cur);
           if (pa && pb) { ctx.strokeStyle = '#7C9DD4'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]); }
         }
+        var fibo = function (d) {
+          var a = ptToXY(p, d.a), b = ptToXY(p, d.b); if (!a) return;
+          var xm = xMapper(p, p.chart); var xR = xm ? xm.xAt(xm.nL + 6) : W;
+          var x0 = a.x;
+          if (x0 > W || xR < 0) return;
+          fiboLevels(d).forEach(function (L) {
+            var y = p.series.priceToCoordinate(L.p); if (y == null) return;
+            ctx.globalAlpha = L.al; ctx.strokeStyle = L.col; ctx.lineWidth = 1; ctx.setLineDash([]);
+            ctx.beginPath(); ctx.moveTo(Math.max(0, Math.min(x0, W)), y); ctx.lineTo(Math.max(0, Math.min(xR, W)), y); ctx.stroke(); ctx.globalAlpha = 1;
+            var txt = L.name + '  ' + fmtP(L.p); ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8, lx = Math.max(2, Math.min(xR + 4, W - tw - 2));
+            ctx.globalAlpha = 0.85; ctx.fillStyle = '#1a1d29'; ctx.fillRect(lx, y - 8, tw, 16); ctx.globalAlpha = 1;
+            ctx.strokeStyle = L.col; ctx.strokeRect(lx, y - 8, tw, 16); ctx.fillStyle = L.col; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
+          });
+        };
+        DR.forEach(function (d) { if (d.t === 'f') fibo(d); });
+        if (PEND && PEND.pane === p && PEND.kind === 'f' && PEND.cur) fibo({ a: PEND.a, b: PEND.cur });
         var range = function (A, B) {
           var m1 = ptToXY(p, A), m2 = ptToXY(p, B); if (!m1 || !m2) return;
           if ((m1.x < 0 && m2.x < 0) || (m1.x > W && m2.x > W)) return;   // fuera de la vista de este panel
@@ -485,8 +523,9 @@
     var handle = function (param) {
       if (TOOL === 'cur' || !p.chart || !param || !param.point) return;
       var pt = evToPt(p, param.point); if (!pt) return;
+      if (TOOL === 'f') pt = snapPt(p, pt, param.point);
       if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
-      else if (TOOL === 'l' || TOOL === 'r') {
+      else if (TOOL === 'l' || TOOL === 'r' || TOOL === 'f') {
         if (!PEND || PEND.pane !== p) PEND = { pane: p, kind: TOOL, a: pt, cur: pt };
         else { DR.push({ t: TOOL, a: PEND.a, b: pt }); PEND = null; drSave(); redrawAll(); }
       } else if (TOOL === 'm') {
@@ -499,6 +538,14 @@
         DR.forEach(function (d, i) {
           var dist = 1e9;
           if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
+          else if (d.t === 'f') {
+            var fa = ptToXY(p, d.a), xm2 = xMapper(p, p.chart);
+            if (fa && xm2) {
+              var xr2 = xm2.xAt(xm2.nL + 6);
+              if (param.point.x >= Math.min(fa.x, xr2) - 4 && param.point.x <= Math.max(fa.x, xr2) + 4)
+                fiboLevels(d).forEach(function (L) { var yy = p.series.priceToCoordinate(L.p); if (yy != null) dist = Math.min(dist, Math.abs(yy - param.point.y)); });
+            }
+          }
           else {
             var a = ptToXY(p, d.a), b = ptToXY(p, d.b);
             if (a && b) {
@@ -531,7 +578,7 @@
     p.cv.addEventListener('pointerup', p.clickUp);
     p.chart.subscribeCrosshairMove(function (param) {
       if (!param || !param.point) return;
-      if (PEND && PEND.pane === p) { var q = evToPt(p, param.point); if (q) { PEND.cur = q; if (p.drawReq) p.drawReq(); } }
+      if (PEND && PEND.pane === p) { var q = evToPt(p, param.point); if (q && PEND.kind === 'f') q = snapPt(p, q, param.point); if (q) { PEND.cur = q; if (p.drawReq) p.drawReq(); } }
       if (MEAS && MEAS.pane === p && !MEAS.fixed) { var r = evToPt(p, param.point); if (r) { MEAS.b = r; if (p.drawReq) p.drawReq(); } }
     });
   }
