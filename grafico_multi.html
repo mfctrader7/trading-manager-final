@@ -1121,17 +1121,20 @@
     if (type === 'rsi') return { a: mk(calcRSI(cs, 14)) };
     var st = calcStoch(cs, 14, 3, 3); return { a: mk(st.k), b: mk(st.d) };
   }
+  var OSC_LV = {
+    rsi: [[70, '#E5484D', 0], [55, '#3DBE6C', 1], [50, '#8A91A5', 2], [45, '#E5484D', 1], [30, '#3DBE6C', 0]],
+    stoch: [[80, '#E5484D', 0], [50, '#8A91A5', 2], [20, '#3DBE6C', 0]]
+  };
   function oscAttach(p, chart, series, cfg) {
     p.oscA = p.oscB = null;
     if (!cfg.osc || cfg.osc === 'none') return;
     series.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.30 } });
-    var base = { priceScaleId: 'osc', priceLineVisible: false, lineWidth: 1, crosshairMarkerVisible: false };
+    var base = { priceScaleId: 'osc', priceLineVisible: false, lineWidth: 1, crosshairMarkerVisible: false, lastValueVisible: false, title: '' };
     var rsi = cfg.osc === 'rsi';
-    p.oscA = chart.addLineSeries(Object.assign({ color: rsi ? '#B39DDB' : '#4C8DFF', lastValueVisible: false, title: '' }, base));
-    chart.priceScale('osc').applyOptions({ scaleMargins: { top: 0.74, bottom: 0.02 }, visible: false, autoScale: false });
-    var lv = rsi ? [30, 70] : [20, 80];
-    lv.forEach(function (v) { p.oscA.createPriceLine({ price: v, color: '#5a6178', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: String(v) }); });
-    if (!rsi) p.oscB = chart.addLineSeries(Object.assign({ color: '#FFA94D', lastValueVisible: false, title: '' }, base));
+    p.oscA = chart.addLineSeries(Object.assign({ color: '#FFFFFF' }, base));
+    chart.priceScale('osc').applyOptions({ scaleMargins: { top: 0.74, bottom: 0.02 }, visible: false, autoScale: true });
+    OSC_LV[cfg.osc].forEach(function (l) { p.oscA.createPriceLine({ price: l[0], color: l[1], lineWidth: 1, lineStyle: l[2], axisLabelVisible: false, title: '' }); });
+    if (!rsi) p.oscB = chart.addLineSeries(Object.assign({ color: '#FFA94D' }, base));
     p.oscA.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } });
     oscRefresh(p);
   }
@@ -1141,17 +1144,27 @@
     try { p.oscA.setData(d.a); if (p.oscB && d.b) p.oscB.setData(d.b); } catch (e) {}
     oscMask(p);
   }
-  function oscMask(p) {
+  function oscMask(p, retry) {
     var cfg = S.panes[p.idx];
     if (p.oscMaskEl) { p.oscMaskEl.remove(); p.oscMaskEl = null; }
     if (!p.oscA || !p.chart) return;
     var H = p.cv.clientHeight, tsH = 28, plot = H - tsH, w = 0;
     try { w = p.chart.priceScale('right').width(); } catch (e) {}
     var d = oscData(p.candles, cfg.osc), la = d.a.length ? d.a[d.a.length - 1].value : null, lb = d.b && d.b.length ? d.b[d.b.length - 1].value : null;
-    var el = document.createElement('div'); el.style.cssText = 'position:absolute;right:0;z-index:3;background:#1a1d29;border-left:1px solid #3a3f52;font-size:11px;line-height:15px;padding:2px 4px;box-sizing:border-box;pointer-events:none;width:' + (w || 70) + 'px;top:' + Math.round(plot * 0.73) + 'px;height:' + Math.round(plot * 0.27) + 'px;';
-    var f = function (v) { return v == null ? '—' : v.toFixed(1); };
-    el.innerHTML = cfg.osc === 'rsi' ? '<span style="color:#B39DDB">RSI ' + f(la) + '</span>' : '<span style="color:#4C8DFF">%K ' + f(la) + '</span><br><span style="color:#FFA94D">%D ' + f(lb) + '</span>';
+    var top0 = Math.round(plot * 0.73), el = document.createElement('div');
+    el.style.cssText = 'position:absolute;right:0;z-index:3;background:#1a1d29;border-left:1px solid #3a3f52;pointer-events:none;overflow:hidden;width:' + (w || 70) + 'px;top:' + top0 + 'px;height:' + Math.round(plot * 0.27) + 'px;';
+    var any = false;
+    var tag = function (v, bg, fg) {
+      if (v == null) return;
+      var y = p.oscA.priceToCoordinate(v); if (y == null) return; any = true;
+      var t = document.createElement('div');
+      t.style.cssText = 'position:absolute;left:2px;right:0;height:16px;line-height:16px;text-align:center;font-size:11px;background:' + bg + ';color:' + fg + ';top:' + Math.round(y - top0 - 8) + 'px;';
+      t.textContent = v.toFixed(1); el.appendChild(t);
+    };
+    if (cfg.osc === 'rsi') { tag(55, '#3DBE6C', '#fff'); tag(45, '#E5484D', '#fff'); tag(la, '#fff', '#111'); }
+    else { tag(la, '#fff', '#111'); tag(lb, '#FFA94D', '#111'); }
     p.cv.appendChild(el); p.oscMaskEl = el;
+    if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
   }
   function oscAllowed(i) { return S.layout === 1 || S.layout === 2 || (S.layout === 3 && i === 2); }
 
@@ -1193,7 +1206,11 @@
     }
     attachIndicators(p, series, cfg, tok);
     if (oscAllowed(p.idx)) { try { oscAttach(p, chart, series, cfg); } catch (e) { console.warn('osc', e); } }
-    chart.timeScale().fitContent();
+    (function () {
+      var n = candles.length, nb = Math.max(60, Math.min(220, Math.round(p.cv.clientWidth / 7)));
+      if (n > nb) { try { chart.timeScale().setVisibleLogicalRange({ from: n - nb, to: n - 1 + (cfg.fibo ? 14 : 8) }); } catch (e) { chart.timeScale().fitContent(); } }
+      else chart.timeScale().fitContent();
+    })();
     if (cfg.fibo) { try { chart.timeScale().applyOptions({ rightOffset: 14 }); } catch (e) {} }
     p.chart = chart; p.series = series;
     drawOps(p);
