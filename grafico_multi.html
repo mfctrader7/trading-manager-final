@@ -53,7 +53,7 @@
     <label class="grp" style="cursor:pointer"><input type="checkbox" id="sync"> <span>Cursor sincronizado</span></label>
     <label class="grp" style="cursor:pointer" title="Dibuja PEPP, liquidación y TPs de tus operaciones abiertas de este activo"><input type="checkbox" id="ops"> <span>Mis operaciones</span> <span class="mut" id="opsinfo"></span></label>
     <span class="grp"><span class="mut">Herramientas</span>
-      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
+      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><select class="btn" id="fscope" title="Dónde se verá el Fibo que dibujes a partir de ahora"><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     <span class="sp"></span>
     <span class="mut" id="who"></span>
     <button class="btn" id="shot" title="Descarga una imagen PNG con los paneles, el activo y la fecha">📷 Imagen</button>
@@ -460,6 +460,11 @@
     }
     return best || pt;
   }
+  function drVisible(d, p) {
+    // un Fibo creado con "solo en su TF" se ve únicamente en los paneles con esa temporalidad
+    if (d.t === 'f' && d.s === 'tf' && d.iv && S.panes[p.idx] && S.panes[p.idx].iv !== d.iv) return false;
+    return true;
+  }
   function makeDrawPrimitive(p) {
     var renderer = { draw: function (target) {
       if (!p.chart || !p.series) return;
@@ -499,7 +504,7 @@
             ctx.strokeStyle = L.col; ctx.strokeRect(lx, y - 8, tw, 16); ctx.fillStyle = L.col; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
           });
         };
-        DR.forEach(function (d) { if (d.t === 'f') fibo(d); });
+        DR.forEach(function (d) { if (d.t === 'f' && drVisible(d, p)) fibo(d); });
         if (PEND && PEND.pane === p && PEND.kind === 'f' && PEND.cur) fibo({ a: PEND.a, b: PEND.cur });
         var range = function (A, B) {
           var m1 = ptToXY(p, A), m2 = ptToXY(p, B); if (!m1 || !m2) return;
@@ -529,7 +534,11 @@
       if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
       else if (TOOL === 'l' || TOOL === 'r' || TOOL === 'f') {
         if (!PEND || PEND.pane !== p) PEND = { pane: p, kind: TOOL, a: pt, cur: pt };
-        else { DR.push({ t: TOOL, a: PEND.a, b: pt }); PEND = null; drSave(); redrawAll(); }
+        else {
+          var nd = { t: TOOL, a: PEND.a, b: pt };
+          if (TOOL === 'f') { nd.iv = S.panes[p.idx].iv; nd.s = ($('fscope') || {}).value === 'all' ? 'all' : 'tf'; }
+          DR.push(nd); PEND = null; drSave(); redrawAll();
+        }
       } else if (TOOL === 'm') {
         var old = MEAS && MEAS.pane;
         if (!MEAS || MEAS.fixed || MEAS.pane !== p) MEAS = { pane: p, a: pt, b: pt, fixed: false };
@@ -539,6 +548,7 @@
         var best = -1, bd = 10;
         DR.forEach(function (d, i) {
           var dist = 1e9;
+          if (!drVisible(d, p)) return;
           if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
           else if (d.t === 'f') {
             var fa = ptToXY(p, d.a), xm2 = xMapper(p, p.chart);
@@ -956,6 +966,8 @@
     inp.onchange = applySym;
     inp.onkeydown = function (e) { if (e.key === 'Enter') { applySym(); inp.blur(); } };
     drLoad();
+    var fsc = $('fscope'); try { fsc.value = localStorage.getItem('tm_multi_fscope') === 'all' ? 'all' : 'tf'; } catch (e) {}
+    fsc.onchange = function () { try { localStorage.setItem('tm_multi_fscope', fsc.value); } catch (e) {} };
     document.querySelectorAll('#top .tl').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
     var clr = $('clr'), clrT = null;
     clr.onclick = function () {
