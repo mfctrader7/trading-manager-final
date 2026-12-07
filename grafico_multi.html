@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gráfico multi-panel · Trading Manager Pro</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1d29'/%3E%3Crect x='11' y='38' width='9' height='15' rx='2' fill='%237C9DD4'/%3E%3Crect x='24' y='30' width='9' height='23' rx='2' fill='%237C9DD4'/%3E%3Crect x='37' y='34' width='9' height='19' rx='2' fill='%237C9DD4'/%3E%3Cpath d='M9 34 L24 24 L35 29 L53 12' fill='none' stroke='%2300c9a7' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M44 11 L54 11 L54 21' fill='none' stroke='%2300c9a7' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root{--bg:#1a1d29;--panel:#212433;--line:#3a3f52;--txt:#E8ECEF;--mut:#A8B2C1;--acc:#7C9DD4;}
   *{box-sizing:border-box;}
@@ -284,7 +285,7 @@
   var IVS = [['1m','1m'],['3m','3m'],['5m','5m'],['15m','15m'],['30m','30m'],['1h','1h'],['4h','4h'],['1D','1d'],['3D','3d'],['1W','1w']];
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
-  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
+  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, ses: false, sesh: 0, sesm: 'bolsa', liq: false, liqT: [true, true, true, true, true], fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
   var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, auto: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
@@ -759,7 +760,205 @@
     var view = { zOrder: function () { return 'bottom'; }, renderer: function () { return renderer; } };
     return { attached: function (pr) { ch = pr.chart; sr = pr.series; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () {}, paneViews: function () { return [view]; }, updateAllViews: function () {} };
   }
+
+  /* ===== Aperturas de sesión (OD = apertura del día UTC · EU · WS), como el indicador de TradingView ===== */
+  var SES_VIS = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
+  var SES_DEF = {
+    bolsa: [['OD', 'UTC', 0, 0], ['EU', 'Europe/London', 8, 0], ['WS', 'America/New_York', 9, 30]],
+    utc:   [['OD', 'UTC', 0, 0], ['EU', 'UTC', 7, 0], ['WS', 'UTC', 13, 30]]
+  };
+  var SES_COL = { up: '#26A69A', down: '#F23645', flat: '#9598a1' };
+  var SESC = {}, OPENC = {};
+  function tzOffMs(tz, tsMs) {
+    var f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+    var o = {}; f.formatToParts(new Date(tsMs)).forEach(function (x) { o[x.type] = parseInt(x.value, 10); });
+    return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute, o.second) - Math.floor(tsMs / 1000) * 1000;
+  }
+  function tzStartSec(tz, y, mo, d, hh, mm) {
+    var guess = Date.UTC(y, mo, d, hh, mm, 0);
+    if (tz === 'UTC') return guess / 1000;
+    var ts = guess - tzOffMs(tz, guess); ts = guess - tzOffMs(tz, ts);
+    return ts / 1000;
+  }
+  async function openAt(sym, tsSec) {
+    var key = sym + '|' + tsSec; if (key in OPENC) return OPENC[key];
+    var r = await fetchBingx(sym, '1m', tsSec * 1000, null, 1);
+    if (!r || !r.length) r = await fetchBinanceR(sym, '1m', tsSec * 1000, null, 1);
+    var px = (r && r.length && Math.abs(r[0].time - tsSec) <= 180) ? r[0].open : null;
+    if (px != null) OPENC[key] = px;                                  // solo se guarda si se obtuvo
+    return px;
+  }
+  function loadSessions(sym, mode, hist) {
+    var now = new Date(), dkey = sym + '|' + mode + '|' + hist + '|' + now.getUTCFullYear() + '-' + now.getUTCMonth() + '-' + now.getUTCDate();
+    if (SESC[dkey]) return SESC[dkey];
+    var p = (async function () {
+      var out = [], defs = SES_DEF[mode] || SES_DEF.bolsa, nowS = Math.floor(Date.now() / 1000);
+      for (var s = 0; s < defs.length; s++) {
+        var df = defs[s], starts = [];
+        for (var k = 0; k <= hist; k++) {
+          var dt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - k));
+          starts.push(tzStartSec(df[1], dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), df[2], df[3]));
+        }
+        for (var k2 = 0; k2 <= hist; k2++) {
+          if (starts[k2] > nowS) continue;                              // la sesión de hoy aún no abrió
+          var px = await openAt(sym, starts[k2]); if (px == null) continue;
+          var endTs = k2 === 0 ? null : (starts[k2 - 1] <= nowS ? starts[k2 - 1] : starts[k2] + 86400);
+          out.push({ k: df[0], rank: k2, ts: starts[k2], px: px, endTs: endTs });
+        }
+      }
+      return out;
+    })().catch(function (e) { console.warn('sesiones', e); delete SESC[dkey]; return []; });
+    SESC[dkey] = p; return p;
+  }
+  function makeSessPrimitive(p) {
+    var ch = null, sr = null;
+    var renderer = { draw: function (target) {
+      if (!ch || !sr || !p.sessList || !p.candles.length) return;
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, W = scope.mediaSize.width, xm = xMapper(p, ch); if (!xm) return;
+        var close = p.candles[p.candles.length - 1].close, shown = [], lastBarW = Math.abs(xm.sp);
+        p.sessList.slice().sort(function (a, b) { return a.rank - b.rank; }).forEach(function (s) {
+          var y = sr.priceToCoordinate(s.px); if (y == null) return;
+          var base = close > s.px ? SES_COL.up : close < s.px ? SES_COL.down : SES_COL.flat, al = s.rank === 0 ? 1 : 0.5;
+          var l0 = tToIdx(p, s.ts), x0 = Math.max(0, xm.xAt(l0)), x1 = s.endTs ? Math.min(W, xm.xAt(tToIdx(p, s.endTs))) : W;
+          if (x1 < 0 || x0 > W) return;
+          ctx.globalAlpha = al; ctx.strokeStyle = base; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.globalAlpha = 1;
+          var txt = s.k + (s.rank > 0 ? ' -' + s.rank : '') + ' · ' + fmtP(s.px);
+          ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8, lx;
+          if (!s.endTs) {
+            var shift = 0; shown.forEach(function (v) { if (Math.abs(v - s.px) / s.px * 100 < 0.15) shift++; }); shown.push(s.px);
+            lx = Math.min(xm.xAt(xm.nL + 3) + shift * 6 * lastBarW, W - tw - 2);
+          } else lx = Math.max(2, Math.min(x1 - tw, W - tw - 2));
+          ctx.globalAlpha = al; ctx.fillStyle = base; ctx.fillRect(lx, y - 8, tw, 16); ctx.globalAlpha = 1;
+          var rgb = base === SES_COL.up ? 0.6 : 1; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
+        });
+      });
+    } };
+    var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
+    return { attached: function (pr) { ch = pr.chart; sr = pr.series; p.sessReq = pr.requestUpdate; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () { p.sessReq = null; }, paneViews: function () { return [view]; }, updateAllViews: function () {} };
+  }
+
+
+  /* ===== Liquidez de mechas (v3.7 esencial, sin huellas): pivotes de varios TF que desaparecen al tocarse ===== */
+  var LIQ = { len: 5, wick: 20, merge: 0.03, max: 30 };
+  var LIQ_LADDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'];
+  var LIQ_COL = ['rgba(41,98,255,0.8)', 'rgba(253,216,53,0.8)', 'rgba(251,140,0,0.8)', 'rgba(171,71,188,0.8)', 'rgba(229,57,53,0.8)'];
+  var LIQC = {};
+  function liqTFs(iv) {
+    var cs = STEP[iv], below = -1, above = -1;
+    LIQ_LADDER.forEach(function (t, i) { var s = STEP[t]; if (s < cs) below = i; if (s > cs && above === -1) above = i; });
+    var pick = function (r) { var tg = r < 0 ? below + r + 1 : above; return tg >= 0 && tg < LIQ_LADDER.length ? LIQ_LADDER[tg] : null; };
+    return [pick(-3), pick(-2), pick(-1), pick(1)].filter(Boolean);
+  }
+  function liqWidth(secs) { var m = secs / 60; return m < 5 ? 1 : m < 15 ? 2 : m < 60 ? 3 : m < 240 ? 4 : 5; }
+  function liqTier(ageDays) { return ageDays < 1 ? 0 : ageDays < 7 ? 1 : ageDays < 30 ? 2 : ageDays < 182.625 ? 3 : 4; }
+  function liqPivots(c) {
+    var out = [], L = LIQ.len, n = c.length;
+    for (var j = L; j < n - L; j++) {
+      var hi = true, lo = true, x = c[j];
+      for (var k = 1; k <= L && (hi || lo); k++) {
+        if (!(x.high > c[j - k].high) || !(x.high >= c[j + k].high)) hi = false;
+        if (!(x.low < c[j - k].low) || !(x.low <= c[j + k].low)) lo = false;
+      }
+      if (!hi && !lo) continue;
+      var range = x.high - x.low;
+      if (hi && range > 0 && (x.high - Math.max(x.open, x.close)) / range * 100 >= LIQ.wick) out.push({ j: j, high: true, price: x.high, t: x.time });
+      if (lo && range > 0 && (Math.min(x.open, x.close) - x.low) / range * 100 >= LIQ.wick) out.push({ j: j, high: false, price: x.low, t: x.time });
+    }
+    return out;
+  }
+  function chartIdxAt(times, t) { var lo = 0, hi = times.length - 1, r = -1; while (lo <= hi) { var m = (lo + hi) >> 1; if (times[m] <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
+  function liqCompute(chart, data, chartSecs) {
+    // data: [{ tf, secs, candles }] (el TF del gráfico va con su propia lista de velas)
+    var n = chart.length, times = chart.map(function (c) { return c.time; }), lists = [], sched = {};
+    data.forEach(function (d, di) {
+      var piv = liqPivots(d.candles), seen = { h: {}, l: {} };
+      piv.forEach(function (pv) {
+        var conf = pv.j + LIQ.len, k;
+        if (d.secs === chartSecs) k = conf;
+        else if (d.secs < chartSecs) { var ct = d.candles[conf] && d.candles[conf].time; if (ct == null) return; k = chartIdxAt(times, ct); }
+        else { var cl = d.candles[conf] && d.candles[conf].time + d.secs; if (cl == null) return; k = -1; for (var q = chartIdxAt(times, cl); q >= 0 && q < n; q++) { if (times[q] >= cl) { k = q; break; } } if (k < 0) return; }
+        if (k < 0 || k >= n - 1) return;                      // solo velas ya cerradas
+        var key = pv.high ? 'h' : 'l'; if (seen[key][pv.t]) return; seen[key][pv.t] = 1;
+        (sched[k] = sched[k] || []).push({ di: di, high: pv.high, price: pv.price, t: pv.t, secs: d.secs, tf: d.tf });
+      });
+      lists.push({ h: [], l: [] });
+    });
+    for (var k = 0; k < n; k++) {
+      var c = chart[k];
+      (sched[k] || []).forEach(function (e) {
+        var arr = e.high ? lists[e.di].h : lists[e.di].l, near = false;
+        for (var z = 0; z < arr.length; z++) if (Math.abs(e.price - arr[z].price) / arr[z].price * 100 <= LIQ.merge) { near = true; break; }
+        if (near) return;
+        arr.push({ price: e.price, high: e.high, t: e.t, secs: e.secs, tf: e.tf, c0: k });
+        while (arr.length > LIQ.max) arr.shift();
+      });
+      lists.forEach(function (L) {
+        L.h = L.h.filter(function (z) { return !(z.c0 < k && c.high >= z.price); });
+        L.l = L.l.filter(function (z) { return !(z.c0 < k && c.low <= z.price); });
+      });
+    }
+    var out = []; lists.forEach(function (L) { out = out.concat(L.h, L.l); });
+    return out;
+  }
+  async function liqLoad(p, cfg) {
+    var sym = S.symbol, cs = p.candles, first = cs[0].time, nowS = Math.floor(Date.now() / 1000), chartSecs = STEP[cfg.iv];
+    var tfs = liqTFs(cfg.iv), data = [{ tf: cfg.iv, secs: chartSecs, candles: cs, live: true }];
+    var res = await Promise.all(tfs.map(function (tf) {
+      var key = sym + '|' + tf, hit = LIQC[key], need = Math.min(4000, Math.ceil((nowS - first) / STEP[tf]) + 2 * LIQ.len + 5);
+      if (hit && hit.need >= need && Date.now() - hit.at < 600000) return hit.p;
+      var pr = loadCandles(sym, tf, need).then(function (r) { return r && r.candles ? r.candles : []; }).catch(function () { return []; });
+      LIQC[key] = { need: need, at: Date.now(), p: pr }; return pr;
+    }));
+    tfs.forEach(function (tf, i) { if (res[i] && res[i].length > 2 * LIQ.len + 2) data.push({ tf: tf, secs: STEP[tf], candles: res[i] }); });
+    return data;
+  }
+  function liqRefresh(p) {
+    var cfg = S.panes[p.idx]; if (!cfg.liq || !p.liqData) return;
+    p.liqData[0].candles = p.candles;
+    try { p.liqZones = liqCompute(p.candles, p.liqData, STEP[cfg.iv]); } catch (e) { console.warn('liquidez', e); }
+    if (p.liqReq) p.liqReq();
+  }
+  function makeLiqPrimitive(p) {
+    var ch = null, sr = null;
+    var renderer = { draw: function (target) {
+      if (!ch || !sr || !p.liqZones || !p.candles.length) return;
+      var cfg = S.panes[p.idx], flt = cfg.liqT || [true, true, true, true, true];
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, W = scope.mediaSize.width, xm = xMapper(p, ch); if (!xm) return;
+        var nowT = p.candles[p.candles.length - 1].time, ys = [], xr = Math.min(xm.xAt(xm.nL + 3), W - 50);
+        p.liqZones.slice().sort(function (a, b) { return b.t - a.t; }).forEach(function (z) {
+          var tier = liqTier((nowT - z.t) / 86400); if (flt[tier] === false) return;
+          var y = sr.priceToCoordinate(z.price); if (y == null) return;
+          var x0 = Math.max(0, xm.xAt(tToIdx(p, z.t))); if (x0 > W) return;
+          ctx.strokeStyle = LIQ_COL[tier]; ctx.lineWidth = liqWidth(z.secs); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
+          for (var i = 0; i < ys.length; i++) if (Math.abs(ys[i] - y) < 11) return;      // etiqueta solo si hay sitio
+          ys.push(y);
+          var txt = 'LIQ ' + (z.high ? '▲' : '▼'); ctx.font = '10px sans-serif'; var tw = ctx.measureText(txt).width + 8;
+          ctx.fillStyle = LIQ_COL[tier]; ctx.fillRect(xr, y - 7, tw, 14); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, xr + 4, y);
+        });
+      });
+    } };
+    var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
+    return { attached: function (pr) { ch = pr.chart; sr = pr.series; p.liqReq = pr.requestUpdate; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () { p.liqReq = null; }, paneViews: function () { return [view]; }, updateAllViews: function () {} };
+  }
+
   function attachIndicators(p, series, cfg, tok) {
+    if (cfg.liq) {
+      p.liqZones = null; p.liqData = null;
+      liqLoad(p, cfg).then(function (data) {
+        if (tok !== p.token || p.series !== series) return;
+        p.liqData = data;
+        try { p.liqZones = liqCompute(p.candles, data, STEP[cfg.iv]); series.attachPrimitive(makeLiqPrimitive(p)); } catch (e) { console.warn('liquidez', e); }
+      });
+    }
+    if (cfg.ses && SES_VIS.indexOf(cfg.iv) >= 0) {
+      loadSessions(S.symbol, cfg.sesm || 'bolsa', cfg.sesh || 0).then(function (list) {
+        if (!list.length || tok !== p.token || p.series !== series) return;
+        p.sessList = list;
+        try { series.attachPrimitive(makeSessPrimitive(p)); } catch (e) { console.warn('sesiones', e); }
+      });
+    }
     if (cfg.cross) {
       try { p.crossList = calcCrosses(p.candles); series.attachPrimitive(makeCrossPrimitive(p, cfg.crossCirc)); } catch (e) { console.warn('cruces', e); }
     }
@@ -852,6 +1051,7 @@
       for (var i = Math.max(0, n - 4); i < n; i++) { try { l.update({ time: cs[i].time, value: e[i] }); } catch (x) {} }
     });
     if (cfg.cross) { try { p.crossList = calcCrosses(cs); } catch (e) {} }
+    if (cfg.liq) liqRefresh(p);
   }
   async function autoTick() {
     if (!S.auto || document.hidden || autoBusy) return;
@@ -954,6 +1154,14 @@
       '<label><input type="checkbox" data-k="vpa"' + ck(c.vpa) + '> VPRF Anual <span class="mut">(1D–1W)</span></label>' +
       '<label><input type="checkbox" data-k="vpw"' + ck(c.vpw) + '> VPRF Semanal <span class="mut">(5m–4h)</span></label>' +
       '<label><input type="checkbox" data-k="vpd"' + ck(c.vpd) + '> VPRF Diario <span class="mut">(1m–1h)</span></label>' +
+      '<label><input type="checkbox" data-k="ses"' + ck(c.ses) + '> Aperturas de sesión <span class="mut">(OD · EU · WS, hasta 4h)</span></label>' +
+      '<label class="sub">Días anteriores <select data-k="sesh">' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<option value="' + n + '"' + (n === (c.sesh || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+      '<label class="sub">Horario <select data-k="sesm"><option value="bolsa"' + (c.sesm !== 'utc' ? ' selected' : '') + '>Por bolsa (verano auto)</option><option value="utc"' + (c.sesm === 'utc' ? ' selected' : '') + '>UTC fijo</option></select></label><hr>' +
+      '<label><input type="checkbox" data-k="liq"' + ck(c.liq) + '> Liquidez de mechas <span class="mut">(▲ arriba · ▼ abajo)</span></label>' +
+      '<label class="sub" style="gap:8px">' + [['0', '#2962FF', 'hoy'], ['1', '#FDD835', 'semana'], ['2', '#FB8C00', 'mes'], ['3', '#AB47BC', 'semestre'], ['4', '#E53935', '+6 meses']].map(function (t) {
+        var on = (c.liqT || [])[+t[0]] !== false;
+        return '<span title="' + t[2] + '" style="display:inline-flex;align-items:center;gap:2px"><input type="checkbox" data-k="liqT' + t[0] + '"' + (on ? ' checked' : '') + '><i style="width:9px;height:9px;border-radius:2px;background:' + t[1] + ';display:inline-block"></i></span>';
+      }).join('') + '</label><hr>' +
       '<label class="sub">Perfiles anteriores <select data-k="vph">' + [0, 1, 2, 3, 6, 12].map(function (n) { return '<option value="' + n + '"' + (n === (c.vph || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label><hr>' +
       '<label><input type="checkbox" data-k="fibo"' + ck(c.fibo) + '> Fibonacci automático</label>' +
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
@@ -999,7 +1207,7 @@
           var t = ev.target, k = t.getAttribute('data-k'); if (!k) return;
           var c = S.panes[i];
           if (k === 'ema12') c.ema[12] = t.checked; else if (k === 'ema25') c.ema[25] = t.checked; else if (k === 'ema200') c.ema[200] = t.checked;
-          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else c[k] = t.checked;
+          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else if (/^liqT[0-4]$/.test(k)) { c.liqT = (c.liqT || [true, true, true, true, true]).slice(); c.liqT[+k.charAt(4)] = t.checked; } else if (k === 'sesh') c.sesh = parseInt(t.value, 10) || 0; else if (k === 'sesm') c.sesm = t.value; else c[k] = t.checked;
           save(); renderPane(p);
         };
       })(i);
