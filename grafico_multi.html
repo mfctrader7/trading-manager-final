@@ -75,9 +75,9 @@
         async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheDel(k) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').delete(k); } catch (e) {} }
         async function cachePut(k, v) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').put(v, k); } catch (e) {} }
-        async function fetchBingx(sym, iv, fromMs, toMs) {
+        async function fetchBingx(sym, iv, fromMs, toMs, lim) {
             try {
-                var r = await fetch('/api/bingx-public?path=/openApi/swap/v3/quote/klines&symbol=' + sym + '-USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs + (toMs ? '&endTime=' + toMs : ''));
+                var r = await fetch('/api/bingx-public?path=/openApi/swap/v3/quote/klines&symbol=' + sym + '-USDT&interval=' + iv + '&limit=' + (lim || 1000) + (fromMs ? '&startTime=' + fromMs : '') + (toMs ? '&endTime=' + toMs : ''));
                 if (!r.ok) return null;
                 var d = await r.json();
                 if (!d || !Array.isArray(d.data) || !d.data.length) return null;
@@ -85,8 +85,8 @@
                     .filter(function(c) { return isFinite(c.open) && isFinite(c.close); }).sort(function(a, b) { return a.time - b.time; });
             } catch (e) { return null; }
         }
-        async function fetchBinanceR(sym, iv, fromMs, toMs) {
-            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs + (toMs ? '&endTime=' + toMs : ''));
+        async function fetchBinanceR(sym, iv, fromMs, toMs, lim) {
+            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=' + (lim || 1000) + (fromMs ? '&startTime=' + fromMs : '') + (toMs ? '&endTime=' + toMs : ''));
             if (!Array.isArray(d) || !d.length) return null;
             return d.map(function(x) { return { time: Math.floor(x[0] / 1000), open: parseFloat(x[1]), high: parseFloat(x[2]), low: parseFloat(x[3]), close: parseFloat(x[4]), volume: parseFloat(x[5]) }; });
         }
@@ -825,12 +825,24 @@
 
   /* ===== Actualización automática (vela en curso y velas nuevas) ===== */
   var AUTO_MS = 10000, autoBusy = false;
+  var AUTO_WARN = {};
   function applyCandles(p, got) {
-    var cfg = S.panes[p.idx], cs = p.candles, changed = false;
+    var cfg = S.panes[p.idx], cs = p.candles, changed = false, step = STEP[cfg.iv] || 86400;
     got.forEach(function (c) {
-      var last = cs[cs.length - 1]; if (!last || c.time < last.time) return;
-      if (c.time === last.time) cs[cs.length - 1] = c; else cs.push(c);
-      try { p.series.update({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }); changed = true; } catch (e) {}
+      var n0 = cs.length, last = cs[n0 - 1]; if (!last) return;
+      var o = { time: 0, open: c.open, high: c.high, low: c.low, close: c.close };
+      if (c.time === last.time) { cs[n0 - 1] = c; o.time = c.time; }                       // la vela en curso
+      else if (c.time >= last.time + step * 0.9) { cs.push(c); o.time = c.time; }          // vela nueva de verdad
+      else if (c.time > last.time) {
+        // la hora no coincide con la rejilla de nuestras velas: es la misma vela en curso, no una nueva
+        var k = p.idx + '|' + cfg.iv; if (!AUTO_WARN[k]) { AUTO_WARN[k] = 1; console.info('[auto] ' + cfg.iv + ': vela desalineada (' + c.time + ' vs ' + last.time + '), se une a la vela en curso'); }
+        last.close = c.close; last.high = Math.max(last.high, c.high); last.low = Math.min(last.low, c.low); o = { time: last.time, open: last.open, high: last.high, low: last.low, close: last.close };
+      } else {
+        // anterior a la última: si coincide con una de las últimas velas se corrige; si no, se ignora
+        for (var j = n0 - 2; j >= Math.max(0, n0 - 4); j--) if (cs[j].time === c.time) { cs[j] = c; o.time = c.time; break; }
+        if (!o.time) return;
+      }
+      try { p.series.update(o); changed = true; } catch (e) {}
     });
     if (!changed) return;
     var n = cs.length, closes = cs.map(function (c) { return c.close; });
@@ -852,9 +864,9 @@
       for (var iv in byIv) {
         var step = STEP[iv] || 86400, minLast = Infinity;
         byIv[iv].forEach(function (p) { minLast = Math.min(minLast, p.candles[p.candles.length - 1].time); });
-        var from = (minLast - 3 * step) * 1000;
-        var got = await fetchBingx(sym, iv, from);
-        if (!got || !got.length) got = await fetchBinanceR(sym, iv, from);
+        var need = Math.min(1000, Math.ceil((Date.now() / 1000 - minLast) / step) + 3);
+        var got = await fetchBingx(sym, iv, null, null, need);
+        if (!got || !got.length) got = await fetchBinanceR(sym, iv, null, null, need);
         if (sym !== S.symbol) return;
         if (!got || !got.length) continue;
         byIv[iv].forEach(function (p) { if (p.chart && p.series) applyCandles(p, got); });
