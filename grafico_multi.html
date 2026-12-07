@@ -56,6 +56,8 @@
       <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     <span class="sp"></span>
     <span class="mut" id="who"></span>
+    <button class="btn" id="shot" title="Descarga una imagen PNG con los paneles, el activo y la fecha">📷 Imagen</button>
+    <button class="btn" id="shotc" title="Copia la imagen para pegarla directamente (WhatsApp, diario, etc.)">Copiar imagen</button>
     <button class="btn" id="fs">Pantalla completa</button>
     <a class="btn" href="/" style="text-decoration:none;color:var(--txt)">← Sistema</a>
   </div>
@@ -758,6 +760,56 @@
     });
   }
 
+
+  /* ===== Exportar los paneles en una sola imagen ===== */
+  function buildShot() {
+    var g = $('grid').getBoundingClientRect(), dpr = window.devicePixelRatio || 1, top = 30;
+    var live = PN.filter(function (p) { return p.chart; });
+    if (!live.length) return null;
+    var cv = document.createElement('canvas'); cv.width = Math.round(g.width * dpr); cv.height = Math.round((g.height + top) * dpr);
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#1a1d29'; ctx.fillRect(0, 0, cv.width, cv.height);
+    var now = new Date(), fecha = now.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    ctx.fillStyle = '#E8ECEF'; ctx.font = 'bold ' + Math.round(14 * dpr) + 'px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.fillText(S.symbol + ' · Trading Manager Pro - by MFC', 8 * dpr, (top / 2) * dpr);
+    ctx.font = Math.round(12 * dpr) + 'px system-ui, sans-serif'; ctx.fillStyle = '#A8B2C1'; ctx.textAlign = 'right';
+    ctx.fillText(fecha, (g.width - 8) * dpr, (top / 2) * dpr); ctx.textAlign = 'left';
+    live.forEach(function (p) {
+      var r = p.cv.getBoundingClientRect(), x = (r.left - g.left) * dpr, y = (r.top - g.top + top) * dpr, w = r.width * dpr, hh = r.height * dpr;
+      // se copian los lienzos reales del gráfico (velas, escalas, indicadores y dibujos, tal como se ven)
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, hh); ctx.clip();
+      p.cv.querySelectorAll('canvas').forEach(function (c) {
+        var cr = c.getBoundingClientRect(); if (!cr.width || !cr.height) return;
+        try { ctx.drawImage(c, (cr.left - r.left) * dpr + x, (cr.top - r.top) * dpr + y, cr.width * dpr, cr.height * dpr); } catch (e) {}
+      });
+      ctx.restore();
+      ctx.strokeStyle = '#3a3f52'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, hh);
+      var lbl = S.symbol + ' · ' + ivLabel(S.panes[p.idx].iv);
+      ctx.font = 'bold ' + Math.round(13 * dpr) + 'px system-ui, sans-serif'; var tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = 'rgba(26,29,41,0.75)'; ctx.fillRect(x + 4 * dpr, y + 4 * dpr, tw + 10 * dpr, 20 * dpr);
+      ctx.fillStyle = '#cfd6e4'; ctx.textBaseline = 'middle'; ctx.fillText(lbl, x + 9 * dpr, y + 14 * dpr);
+    });
+    return cv;
+  }
+  function shotName() { var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; }; return S.symbol + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes()) + '.png'; }
+  function flash(btn, txt) { var o = btn.getAttribute('data-o') || btn.textContent; btn.setAttribute('data-o', o); btn.textContent = txt; setTimeout(function () { btn.textContent = o; }, 1800); }
+  function doShot(copy) {
+    var btn = copy ? $('shotc') : $('shot'), cv;
+    try { cv = buildShot(); } catch (e) { console.warn('imagen', e); flash(btn, 'No se pudo'); return; }
+    if (!cv) { flash(btn, 'Sin gráficos'); return; }
+    cv.toBlob(function (blob) {
+      if (!blob) { flash(btn, 'No se pudo'); return; }
+      if (copy) {
+        try {
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function () { flash(btn, '¡Copiada!'); }, function () { flash(btn, 'Sin permiso: usa 📷'); });
+        } catch (e) { flash(btn, 'No compatible: usa 📷'); }
+      } else {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = shotName();
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500); flash(btn, '¡Descargada!');
+      }
+    }, 'image/png');
+  }
+
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
@@ -918,6 +970,8 @@
     var op = $('ops'); op.checked = S.ops; op.onchange = function () { S.ops = op.checked; save(); if (!S.ops) setOpsInfo(''); PN.forEach(drawOps); };
     var sy = $('sync'); sy.checked = S.sync; sy.onchange = function () { S.sync = sy.checked; save(); if (!S.sync) PN.forEach(function (o) { try { o.chart && o.chart.clearCrosshairPosition(); } catch (e) {} }); };
     document.querySelectorAll('#top [data-l]').forEach(function (b) { b.onclick = function () { setLayout(+b.getAttribute('data-l')); }; });
+    $('shot').onclick = function () { doShot(false); };
+    $('shotc').onclick = function () { doShot(true); };
     $('fs').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) {} };
     document.addEventListener('click', function () { document.querySelectorAll('.menu.open').forEach(function (m) { m.classList.remove('open'); }); });
     try { var ses = JSON.parse(localStorage.getItem('tm_session') || 'null'); $('who').textContent = ses && ses.username ? '👤 ' + ses.username : 'sin sesión en el sistema'; } catch (e) { $('who').textContent = ''; }
