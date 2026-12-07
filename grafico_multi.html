@@ -53,7 +53,7 @@
     <label class="grp" style="cursor:pointer"><input type="checkbox" id="sync"> <span>Cursor sincronizado</span></label>
     <label class="grp" style="cursor:pointer" title="Dibuja PEPP, liquidación y TPs de tus operaciones abiertas de este activo"><input type="checkbox" id="ops"> <span>Mis operaciones</span> <span class="mut" id="opsinfo"></span></label>
     <span class="grp"><span class="mut">Herramientas</span>
-      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: clic en el punto de inicio y clic en el final">Regla</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
+      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     <span class="sp"></span>
     <span class="mut" id="who"></span>
     <button class="btn" id="fs">Pantalla completa</button>
@@ -457,22 +457,24 @@
             [a, b].forEach(function (q) { ctx.fillStyle = '#7C9DD4'; ctx.beginPath(); ctx.arc(q.x, q.y, 3, 0, 6.2832); ctx.fill(); });
           }
         });
-        if (PEND && PEND.pane === p && PEND.cur) {
+        if (PEND && PEND.pane === p && PEND.kind === 'l' && PEND.cur) {
           var pa = ptToXY(p, PEND.a), pb = ptToXY(p, PEND.cur);
           if (pa && pb) { ctx.strokeStyle = '#7C9DD4'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]); }
         }
-        if (MEAS && MEAS.pane === p && MEAS.b) {
-          var m1 = ptToXY(p, MEAS.a), m2 = ptToXY(p, MEAS.b);
-          if (m1 && m2) {
-            var dp = MEAS.b.p - MEAS.a.p, pct = MEAS.a.p ? dp / MEAS.a.p * 100 : 0, up = dp >= 0, col = up ? '#88D498' : '#F4A9A8';
-            var bars = Math.round(Math.abs(tToIdx(p, MEAS.b.t) - tToIdx(p, MEAS.a.t)));
-            ctx.globalAlpha = 0.14; ctx.fillStyle = col; ctx.fillRect(Math.min(m1.x, m2.x), Math.min(m1.y, m2.y), Math.abs(m2.x - m1.x), Math.abs(m2.y - m1.y)); ctx.globalAlpha = 1;
-            ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); ctx.stroke();
-            var txt = (up ? '+' : '') + fmtP(dp) + ' (' + (up ? '+' : '') + pct.toFixed(2) + '%) · ' + bars + ' velas · ' + fmtDur(MEAS.b.t - MEAS.a.t);
-            ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8;
-            tag(txt, Math.max(2, Math.min(W - tw - 2, m2.x + 8)), m2.y + (up ? -16 : 16), col);
-          }
-        }
+        var range = function (A, B) {
+          var m1 = ptToXY(p, A), m2 = ptToXY(p, B); if (!m1 || !m2) return;
+          if ((m1.x < 0 && m2.x < 0) || (m1.x > W && m2.x > W)) return;   // fuera de la vista de este panel
+          var dp = B.p - A.p, pct = A.p ? dp / A.p * 100 : 0, up = dp >= 0, col = up ? '#88D498' : '#F4A9A8';
+          var bars = Math.round(Math.abs(tToIdx(p, B.t) - tToIdx(p, A.t)));
+          ctx.globalAlpha = 0.14; ctx.fillStyle = col; ctx.fillRect(Math.min(m1.x, m2.x), Math.min(m1.y, m2.y), Math.abs(m2.x - m1.x), Math.abs(m2.y - m1.y)); ctx.globalAlpha = 1;
+          ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); ctx.stroke();
+          var txt = (up ? '+' : '') + fmtP(dp) + ' (' + (up ? '+' : '') + pct.toFixed(2) + '%) · ' + bars + ' velas · ' + fmtDur(B.t - A.t);
+          ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8;
+          tag(txt, Math.max(2, Math.min(W - tw - 2, m2.x + 8)), m2.y + (up ? -16 : 16), col);
+        };
+        DR.forEach(function (d) { if (d.t === 'r') range(d.a, d.b); });
+        if (PEND && PEND.pane === p && PEND.kind === 'r' && PEND.cur) range(PEND.a, PEND.cur);
+        if (MEAS && MEAS.pane === p && MEAS.b) range(MEAS.a, MEAS.b);
       });
     } };
     var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
@@ -484,9 +486,9 @@
       if (TOOL === 'cur' || !p.chart || !param || !param.point) return;
       var pt = evToPt(p, param.point); if (!pt) return;
       if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
-      else if (TOOL === 'l') {
-        if (!PEND || PEND.pane !== p) PEND = { pane: p, a: pt, cur: pt };
-        else { DR.push({ t: 'l', a: PEND.a, b: pt }); PEND = null; drSave(); redrawAll(); }
+      else if (TOOL === 'l' || TOOL === 'r') {
+        if (!PEND || PEND.pane !== p) PEND = { pane: p, kind: TOOL, a: pt, cur: pt };
+        else { DR.push({ t: TOOL, a: PEND.a, b: pt }); PEND = null; drSave(); redrawAll(); }
       } else if (TOOL === 'm') {
         var old = MEAS && MEAS.pane;
         if (!MEAS || MEAS.fixed || MEAS.pane !== p) MEAS = { pane: p, a: pt, b: pt, fixed: false };
@@ -497,7 +499,16 @@
         DR.forEach(function (d, i) {
           var dist = 1e9;
           if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
-          else { var a = ptToXY(p, d.a), b = ptToXY(p, d.b); if (a && b) dist = distSeg(param.point.x, param.point.y, a, b); }
+          else {
+            var a = ptToXY(p, d.a), b = ptToXY(p, d.b);
+            if (a && b) {
+              dist = distSeg(param.point.x, param.point.y, a, b);
+              if (d.t === 'r') {
+                var c1 = { x: a.x, y: b.y }, c2 = { x: b.x, y: a.y };
+                dist = Math.min(dist, distSeg(param.point.x, param.point.y, a, c1), distSeg(param.point.x, param.point.y, c1, b), distSeg(param.point.x, param.point.y, b, c2), distSeg(param.point.x, param.point.y, c2, a));
+              }
+            }
+          }
           if (dist < bd) { bd = dist; best = i; }
         });
         if (best >= 0) { DR.splice(best, 1); drSave(); redrawAll(); }
