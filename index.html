@@ -1851,6 +1851,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             const handleLogin = async (e, forcedUser) => {
                 // forcedUser: cambio de cuenta desde el selector (solo cuentas con can_switch), sin pedir clave
                 if (e && e.preventDefault) e.preventDefault();
+                if (!forcedUser) { try { sessionStorage.removeItem('tm_switch_owner'); } catch(e2) {} }
                 setAuthError('');
                 
                 try {
@@ -2018,7 +2019,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             };
 
             const handleLogout = () => {
-                try { localStorage.removeItem('tm_session'); } catch(e) {}
+                try { localStorage.removeItem('tm_session'); sessionStorage.removeItem('tm_switch_owner'); } catch(e) {}
                 setUser(null);
                 setOperations([]);
                 setEmail('');
@@ -2041,7 +2042,11 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 const ID = 'tm-acct-switcher';
                 const old = document.getElementById(ID);
                 if (old) old.remove();
-                if (!user || !user.username || !user.can_switch) return;
+                if (!user || !user.username) return;
+                // Puede cambiar de cuenta quien tiene can_switch, o quien llego aqui desde una cuenta con ese permiso (para poder volver)
+                let switchOwner = null;
+                try { switchOwner = sessionStorage.getItem('tm_switch_owner'); } catch(e) {}
+                if (!user.can_switch && !switchOwner) return;
                 let cancelled = false;
                 const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899'];
                 let h = 0;
@@ -2057,7 +2062,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 (async () => {
                     try {
                         const { data, error } = await supabaseAdmin.from('app_users')
-                            .select('username').eq('switch_target', true).eq('active', true).order('username');
+                            .select('username').eq('switch_target', true).eq('active', true).order('switch_order', { ascending: true, nullsFirst: false }).order('username');
                         if (error || cancelled || !data) return;
                         const others = data.map(r => r.username).filter(n => n !== user.username);
                         if (!others.length) return;
@@ -2071,7 +2076,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                             const to = sel.value;
                             if (!to) return;
                             if (confirm('\u00BFCambiar a la cuenta "' + to + '"?\nSe cerrar\u00E1 la sesi\u00F3n actual y se recargar\u00E1 la p\u00E1gina.')) {
-                                try { sessionStorage.setItem('tm_switch_to', to); localStorage.removeItem('tm_session'); } catch(e) {}
+                                try { sessionStorage.setItem('tm_switch_to', to); sessionStorage.setItem('tm_switch_owner', switchOwner || user.username); localStorage.removeItem('tm_session'); } catch(e) {}
                                 location.reload();
                             } else { sel.value = ''; }
                         };
