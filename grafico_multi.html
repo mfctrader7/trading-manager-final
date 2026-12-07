@@ -37,6 +37,7 @@
   .menuwrap{position:relative;}
   .menu{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:210px;background:#252836;border:1px solid var(--line);border-radius:8px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.5);}
   .menu.open{display:block;}
+  .menu.fx{position:fixed;right:auto;overflow-y:auto;overscroll-behavior:contain;}
   .menu label{display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer;}
   .menu .sub{margin-left:20px;}
   .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0;}
@@ -1200,7 +1201,14 @@
           ev.stopPropagation();
           var open = !menu.classList.contains('open');
           document.querySelectorAll('.menu.open').forEach(function (m) { m.classList.remove('open'); });
-          if (open) menu.classList.add('open');
+          if (open) {
+            menu.classList.add('open', 'fx');
+            var r = btn.getBoundingClientRect(), w = menu.offsetWidth, m = 8;
+            var left = Math.max(m, Math.min(r.right - w, window.innerWidth - w - m));
+            var top = r.bottom + 4;
+            menu.style.left = left + 'px'; menu.style.top = top + 'px';
+            menu.style.maxHeight = Math.max(150, window.innerHeight - top - m) + 'px';
+          }
         };
         menu.onclick = function (ev) { ev.stopPropagation(); };
         menu.onchange = function (ev) {
