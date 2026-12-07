@@ -281,7 +281,7 @@
   var IVS = [['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1D','1d'],['3D','3d'],['1W','1w']];
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
-  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
+  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vph: 0, fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
   var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
@@ -542,6 +542,169 @@
     redrawAll();
   }
 
+
+  /* ===== Indicadores: cruces EMA 12/25 y VPRF mensual/anual (mismo cálculo que el gráfico del sistema) ===== */
+  var VP_CFG = {
+    m: { name: 'VPRF Mensual', tag: 'M', lower: '1h', rows: 1000, va: 70, widthDays: 30, widthPct: 45, poc: '#EF5350', vah: '#FB8C00', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['4h', '1d', '3d', '1w'] },
+    a: { name: 'VPRF Anual', tag: 'A', lower: '1d', rows: 1000, va: 70, widthDays: 365, widthPct: 45, poc: '#EF5350', vah: '#E53935', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1d', '3d', '1w'] }
+  };
+        function profileOf(d, cfg, start, end, pstart) {
+            var cur = d.filter(function(c) { return c.time >= start && c.time < end; });
+            if (!cur.length) return null;
+            var prev = d.filter(function(c) { return c.time >= pstart && c.time < start; });
+            var ref = cur[0].open, estRange = ref * 0.60, partial = false;
+            if (prev.length) {
+                var ph = Math.max.apply(null, prev.map(function(c) { return c.high; })), pl = Math.min.apply(null, prev.map(function(c) { return c.low; }));
+                if (ph > pl) estRange = ph - pl;
+                if (d[0].time > pstart + 3 * (STEP[cfg.lower] || 3600)) partial = true;
+            } else partial = true;
+            var bin = estRange / cfg.rows;
+            var up = {}, dn = {}, tot = {}, minI = null, maxI = null, hi = -Infinity, lo = Infinity;
+            cur.forEach(function(c) {
+                var sI = Math.floor((c.low - ref) / bin), eI = Math.floor((c.high - ref) / bin), nB = Math.max(1, eI - sI + 1);
+                var pu = c.close > c.open ? c.volume / nB : 0, pd = c.close > c.open ? 0 : c.volume / nB;
+                for (var i = sI; i <= eI; i++) { up[i] = (up[i] || 0) + pu; dn[i] = (dn[i] || 0) + pd; tot[i] = (tot[i] || 0) + pu + pd; }
+                minI = minI === null ? sI : Math.min(minI, sI); maxI = maxI === null ? eI : Math.max(maxI, eI);
+                if (c.high > hi) hi = c.high; if (c.low < lo) lo = c.low;
+            });
+            var maxV = -1, pocI = minI, total = 0, i2;
+            for (i2 = minI; i2 <= maxI; i2++) { var v = tot[i2] || 0; total += v; if (v > maxV) { maxV = v; pocI = i2; } }
+            var target = total * cfg.va / 100, acc = maxV, uI = pocI, lI = pocI;
+            while (acc < target && (uI < maxI || lI > minI)) {
+                var vu = uI < maxI ? (tot[uI + 1] || 0) : -1, vd = lI > minI ? (tot[lI - 1] || 0) : -1;
+                if (vu >= vd) { uI++; acc += vu; } else { lI--; acc += vd; }
+            }
+            var poc = ref + (pocI + 0.5) * bin, vah = ref + (uI + 1) * bin, val = ref + lI * bin;
+            var span = maxI - minI + 1, gs = span > 230 ? Math.ceil(span / 230) : 1, groups = [], gmax = 0;
+            for (var g = minI; g <= maxI; g += gs) {
+                var su = 0, sd = 0;
+                for (var j = g; j < Math.min(maxI, g + gs - 1) + 1; j++) { su += up[j] || 0; sd += dn[j] || 0; }
+                groups.push({ lo: ref + g * bin, hi: ref + (g + gs) * bin, up: su, dn: sd });
+                if (su + sd > gmax) gmax = su + sd;
+            }
+            return { poc: poc, vah: vah, val: val, start: start, end: end, hi: hi, lo: lo, groups: groups, gmax: gmax, partial: partial, candles: cur.length };
+        }
+        function periodStart(kind, k) {
+            var now = new Date(), y = now.getUTCFullYear(), mo = now.getUTCMonth();
+            return kind === 'a' ? Date.UTC(y - k, 0, 1) / 1000 : Date.UTC(y, mo - k, 1) / 1000;
+        }
+        async function calcVPRF(kind, sym, N) {
+            var cfg = VP_CFG[kind];
+            var perSec = kind === 'a' ? 365 * 86400 : 31 * 86400;
+            var res = await loadCandles(sym, cfg.lower, Math.ceil(((N + 2) * perSec) / (STEP[cfg.lower] || 3600)));
+            if (!res || !res.candles.length) return null;
+            var d = res.candles;
+            var cur = profileOf(d, cfg, periodStart(kind, 0), Infinity, periodStart(kind, 1));
+            if (!cur) return null;
+            cur.kind = kind; cur.src = res.src; cur.hist = [];
+            for (var k = 1; k <= N; k++) { var h = profileOf(d, cfg, periodStart(kind, k), periodStart(kind, k - 1), periodStart(kind, k + 1)); if (h) cur.hist.push(h); }
+            return cur;
+        }
+
+        function calcCrosses(candles) {
+            var cl = candles.map(function(c) { return c.close; }), e1 = ema(cl, 12), e2 = ema(cl, 25), out = [];
+            for (var i = 1; i < candles.length; i++) {
+                var a = e1[i - 1] - e2[i - 1], b = e1[i] - e2[i];
+                if (a <= 0 && b > 0) out.push({ i: i, bull: true, price: (e1[i] + e2[i]) / 2 });
+                else if (a >= 0 && b < 0) out.push({ i: i, bull: false, price: (e1[i] + e2[i]) / 2 });
+            }
+            return out;
+        }
+
+  var VPC = {};
+  function getVP(kind, sym, N) {
+    var key = sym + '|' + kind + '|' + N, hit = VPC[key];
+    if (hit && Date.now() - hit.at < 600000) return hit.p;
+    var p = calcVPRF(kind, sym, N).catch(function (e) { console.warn('VPRF', e); return null; });
+    VPC[key] = { at: Date.now(), p: p };
+    return p;
+  }
+  // posición x de cualquier barra lógica a partir de dos barras reales (evita fallos fuera de datos)
+  function xMapper(p, ch) {
+    var nL = p.candles.length - 1, ts = ch.timeScale();
+    var xa = ts.logicalToCoordinate(nL), xb = ts.logicalToCoordinate(Math.max(0, nL - 100));
+    if (xa == null || xb == null || nL < 2) return null;
+    var sp = (xa - xb) / Math.max(1, Math.min(100, nL));
+    return { nL: nL, sp: sp, xAt: function (l) { return xa - (nL - l) * sp; } };
+  }
+  function makeCrossPrimitive(p, crosses, circlesOnly) {
+    var ch = null, sr = null;
+    var renderer = { draw: function (target) {
+      if (!ch || !sr) return;
+      target.useMediaCoordinateSpace(function (scope) {
+        var xm = xMapper(p, ch); if (!xm) return;
+        var H = scope.mediaSize.height, W = scope.mediaSize.width, ctx = scope.context;
+        crosses.forEach(function (c) {
+          var x = xm.xAt(c.i); if (x < -10 || x > W + 10) return;
+          var col = c.bull ? '#00c9a7' : '#ff4d6a';
+          ctx.strokeStyle = col; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([]);
+          if (!circlesOnly) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+          var y = sr.priceToCoordinate(c.price);
+          if (y != null) { ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 0.18; ctx.fillStyle = col; ctx.fill(); }
+          ctx.globalAlpha = 1;
+        });
+      });
+    } };
+    var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
+    return { attached: function (pr) { ch = pr.chart; sr = pr.series; }, detached: function () {}, paneViews: function () { return [view]; }, updateAllViews: function () {} };
+  }
+  function makeVPPrimitive(p, vp, iv) {
+    var cfg = VP_CFG[vp.kind], ch = null, sr = null;
+    var renderer = { draw: function (target) {
+      if (!ch || !sr || !p.candles.length) return;
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, t0 = p.candles[0].time, step = STEP[iv] || 86400;
+        var xm = xMapper(p, ch); if (!xm) return;
+        var xAt = xm.xAt, nL = xm.nL;
+        var lg = (vp.start - t0) / step, wBars = cfg.widthDays * 86400 * cfg.widthPct / 100 / step;
+        var x0 = xAt(lg), x1 = xAt(lg + wBars), lastX = xAt(nL + 3), W = x1 - x0;
+        vp.groups.forEach(function (g) {
+          var yh = sr.priceToCoordinate(g.hi), yl = sr.priceToCoordinate(g.lo);
+          if (yh == null || yl == null || vp.gmax <= 0) return;
+          var ym = (yh + yl) / 2;
+          if (g.up > 0) { ctx.fillStyle = cfg.up; ctx.fillRect(x0, yh, W * g.up / vp.gmax, Math.max(1, ym - yh)); }
+          if (g.dn > 0) { ctx.fillStyle = cfg.dn; ctx.fillRect(x0, ym, W * g.dn / vp.gmax, Math.max(1, yl - ym)); }
+        });
+        (vp.hist || []).forEach(function (h) {
+          var hx0 = xAt((h.start - t0) / step), hx1 = xAt((h.end - t0) / step);
+          if (hx1 < 0 || hx0 > scope.mediaSize.width) return;
+          var yHi = sr.priceToCoordinate(h.hi), yLo = sr.priceToCoordinate(h.lo);
+          if (yHi != null && yLo != null) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(hx0, yHi); ctx.lineTo(hx0, yLo); ctx.stroke(); }
+          ctx.setLineDash([6, 4]); ctx.lineWidth = 1;
+          [[h.poc, cfg.poc], [h.vah, cfg.vah], [h.val, cfg.vah]].forEach(function (l) {
+            var y = sr.priceToCoordinate(l[0]); if (y == null) return;
+            ctx.strokeStyle = l[1]; ctx.beginPath(); ctx.moveTo(hx0, y); ctx.lineTo(hx1, y); ctx.stroke();
+          });
+          ctx.setLineDash([]);
+        });
+        var xr = Math.max(lastX, x0 + 20);
+        [['POC', vp.poc, cfg.poc, 2], ['VAH', vp.vah, cfg.vah, 1], ['VAL', vp.val, cfg.vah, 1]].forEach(function (l) {
+          var y = sr.priceToCoordinate(l[1]); if (y == null) return;
+          ctx.strokeStyle = l[2]; ctx.lineWidth = l[3]; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(xr, y); ctx.stroke();
+          var txt = l[0] + ' ' + cfg.tag + ' ' + fmtP(l[1]);
+          ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8;
+          var lx = Math.min(xr + 4, scope.mediaSize.width - tw - 2);
+          ctx.fillStyle = l[2]; ctx.fillRect(lx, y - 8, tw, 16);
+          ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
+        });
+      });
+    } };
+    var view = { zOrder: function () { return 'bottom'; }, renderer: function () { return renderer; } };
+    return { attached: function (pr) { ch = pr.chart; sr = pr.series; if (pr.requestUpdate) pr.requestUpdate(); }, detached: function () {}, paneViews: function () { return [view]; }, updateAllViews: function () {} };
+  }
+  function attachIndicators(p, series, cfg, tok) {
+    if (cfg.cross) {
+      try { series.attachPrimitive(makeCrossPrimitive(p, calcCrosses(p.candles), cfg.crossCirc)); } catch (e) { console.warn('cruces', e); }
+    }
+    ['m', 'a'].forEach(function (k) {
+      if (!cfg['vp' + k] || VP_CFG[k].vis.indexOf(cfg.iv) < 0) return;
+      getVP(k, S.symbol, cfg.vph || 0).then(function (vp) {
+        if (!vp || tok !== p.token || p.series !== series) return;
+        try { series.attachPrimitive(makeVPPrimitive(p, vp, cfg.iv)); } catch (e) { console.warn('VPRF', e); }
+      });
+    });
+  }
+
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
@@ -581,6 +744,7 @@
         if (fb && fb.ready) series.attachPrimitive(makeFiboPrimitive(fb, function () { return p.candles; }, cfg));
       } catch (e) { console.warn('fibo', e); }
     }
+    attachIndicators(p, series, cfg, tok);
     chart.timeScale().fitContent();
     if (cfg.fibo) { try { chart.timeScale().applyOptions({ rightOffset: 14 }); } catch (e) {} }
     p.chart = chart; p.series = series;
@@ -610,6 +774,11 @@
     return '<label><input type="checkbox" data-k="ema12"' + ck(c.ema[12]) + '> EMA 12</label>' +
       '<label><input type="checkbox" data-k="ema25"' + ck(c.ema[25]) + '> EMA 25</label>' +
       '<label><input type="checkbox" data-k="ema200"' + ck(c.ema[200]) + '> EMA 200</label><hr>' +
+      '<label><input type="checkbox" data-k="cross"' + ck(c.cross) + '> Cruces EMA 12/25</label>' +
+      '<label class="sub"><input type="checkbox" data-k="crossCirc"' + ck(c.crossCirc) + '> Solo círculos</label><hr>' +
+      '<label><input type="checkbox" data-k="vpm"' + ck(c.vpm) + '> VPRF Mensual <span class="mut">(4h–1W)</span></label>' +
+      '<label><input type="checkbox" data-k="vpa"' + ck(c.vpa) + '> VPRF Anual <span class="mut">(1D–1W)</span></label>' +
+      '<label class="sub">Perfiles anteriores <select data-k="vph">' + [0, 1, 2, 3, 6, 12].map(function (n) { return '<option value="' + n + '"' + (n === (c.vph || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label><hr>' +
       '<label><input type="checkbox" data-k="fibo"' + ck(c.fibo) + '> Fibonacci automático</label>' +
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub"><input type="checkbox" data-k="retr"' + ck(c.retr) + '> Retrocesos</label>' +
@@ -640,7 +809,7 @@
           };
           tfs.appendChild(b);
         });
-        el.querySelector('.rl').onclick = async function () { await cacheDel(S.symbol + '|' + S.panes[i].iv); OPS.at = 0; renderPane(p); };
+        el.querySelector('.rl').onclick = async function () { await cacheDel(S.symbol + '|' + S.panes[i].iv); OPS.at = 0; VPC = {}; renderPane(p); };
         var menu = el.querySelector('.menu'), btn = el.querySelector('.ind');
         menu.innerHTML = menuHtml(i);
         btn.onclick = function (ev) {
@@ -654,7 +823,7 @@
           var t = ev.target, k = t.getAttribute('data-k'); if (!k) return;
           var c = S.panes[i];
           if (k === 'ema12') c.ema[12] = t.checked; else if (k === 'ema25') c.ema[25] = t.checked; else if (k === 'ema200') c.ema[200] = t.checked;
-          else if (k === 'grade') c.grade = t.value; else c[k] = t.checked;
+          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else c[k] = t.checked;
           save(); renderPane(p);
         };
       })(i);
