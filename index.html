@@ -2061,11 +2061,17 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 document.body.appendChild(box);
                 (async () => {
                     try {
-                        const { data, error } = await supabaseAdmin.from('app_users')
+                        let { data, error } = await supabaseAdmin.from('app_users')
                             .select('username').eq('switch_target', true).eq('active', true).order('switch_order', { ascending: true, nullsFirst: false }).order('username');
-                        if (error || cancelled || !data) return;
+                        if (error) {
+                            // Si la columna switch_order aun no existe, usar la lista ordenada por nombre
+                            ({ data, error } = await supabaseAdmin.from('app_users')
+                                .select('username').eq('switch_target', true).eq('active', true).order('username'));
+                        }
+                        if (error) { console.warn('Selector de cuentas: error al leer la lista', error.message || error); return; }
+                        if (cancelled || !data) return;
                         const others = data.map(r => r.username).filter(n => n !== user.username);
-                        if (!others.length) return;
+                        if (!others.length) { console.warn('Selector de cuentas: no hay otras cuentas con switch_target = true'); return; }
                         const sel = document.createElement('select');
                         sel.style.cssText = 'background:#252836;color:#E8ECEF;border:1px solid #3a3f52;border-radius:6px;font:12px system-ui,sans-serif;padding:2px 4px';
                         const ph = document.createElement('option');
