@@ -52,6 +52,8 @@
       <button class="btn" data-l="1">1</button><button class="btn" data-l="2">2</button><button class="btn" data-l="3">3</button></span>
     <label class="grp" style="cursor:pointer"><input type="checkbox" id="sync"> <span>Cursor sincronizado</span></label>
     <label class="grp" style="cursor:pointer" title="Dibuja PEPP, liquidación y TPs de tus operaciones abiertas de este activo"><input type="checkbox" id="ops"> <span>Mis operaciones</span> <span class="mut" id="opsinfo"></span></label>
+    <span class="grp"><span class="mut">Herramientas</span>
+      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: clic en el punto de inicio y clic en el final">Regla</button><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     <span class="sp"></span>
     <span class="mut" id="who"></span>
     <button class="btn" id="fs">Pantalla completa</button>
@@ -403,6 +405,132 @@
     if (p.idx === 0) setOpsInfo(res.err ? '(' + res.err + ')' : res.list.length ? '(' + res.list.length + ' abierta' + (res.list.length > 1 ? 's' : '') + ')' : '(ninguna abierta)');
   }
 
+
+  /* ===== Medición y dibujo (los dibujos se guardan por activo y salen en los 3 paneles) ===== */
+  var TOOL = 'cur', DR = [], PEND = null, MEAS = null;
+  function drKey() { return 'tm_multi_draw_' + S.symbol; }
+  function drLoad() { try { DR = JSON.parse(localStorage.getItem(drKey()) || '[]') || []; } catch (e) { DR = []; } }
+  function drSave() { try { localStorage.setItem(drKey(), JSON.stringify(DR)); } catch (e) {} }
+  function redrawAll() { PN.forEach(function (q) { if (q.drawReq) { try { q.drawReq(); } catch (e) {} } }); }
+  function stepOf(p) { var c = p.candles, n = c.length; if (n < 2) return 60; var k = Math.min(20, n - 1); return (c[n - 1].time - c[n - 1 - k].time) / k; }
+  function tToIdx(p, t) {
+    var c = p.candles, n = c.length; if (!n) return null; var st = stepOf(p);
+    if (t <= c[0].time) return (t - c[0].time) / st;
+    if (t >= c[n - 1].time) return n - 1 + (t - c[n - 1].time) / st;
+    var lo = 0, hi = n - 1; while (hi - lo > 1) { var m = (lo + hi) >> 1; if (c[m].time <= t) lo = m; else hi = m; }
+    return lo + (t - c[lo].time) / (c[lo + 1].time - c[lo].time);
+  }
+  function idxToT(p, l) {
+    var c = p.candles, n = c.length; if (!n) return null; var st = stepOf(p);
+    if (l <= 0) return c[0].time + l * st;
+    if (l >= n - 1) return c[n - 1].time + (l - (n - 1)) * st;
+    var i = Math.floor(l); return c[i].time + (l - i) * (c[i + 1].time - c[i].time);
+  }
+  function ptToXY(p, pt) { var l = tToIdx(p, pt.t); if (l == null) return null; var x = p.chart.timeScale().logicalToCoordinate(l), y = p.series.priceToCoordinate(pt.p); return (x == null || y == null) ? null : { x: x, y: y }; }
+  function evToPt(p, point) {
+    var l = p.chart.timeScale().coordinateToLogical(point.x), pr = p.series.coordinateToPrice(point.y);
+    if (l == null || pr == null) return null; var t = idxToT(p, l); return t == null ? null : { t: t, p: pr };
+  }
+  function fmtDur(sec) { sec = Math.abs(sec); var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.round(sec % 3600 / 60); return (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + (!d && m ? m + 'm' : '') || '0m'; }
+  function distSeg(px, py, a, b) {
+    var dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / L)) : 0;
+    var qx = a.x + t * dx, qy = a.y + t * dy; return Math.hypot(px - qx, py - qy);
+  }
+  function makeDrawPrimitive(p) {
+    var renderer = { draw: function (target) {
+      if (!p.chart || !p.series) return;
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, W = scope.mediaSize.width;
+        var tag = function (txt, x, y, col, align) {
+          ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8, lx = align === 'r' ? x - tw : x;
+          ctx.globalAlpha = 0.9; ctx.fillStyle = '#1a1d29'; ctx.fillRect(lx, y - 9, tw, 18); ctx.globalAlpha = 1;
+          ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx, y - 9, tw, 18); ctx.fillStyle = col; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, y);
+        };
+        DR.forEach(function (d) {
+          if (d.t === 'h') {
+            var y = p.series.priceToCoordinate(d.p); if (y == null) return;
+            ctx.strokeStyle = '#F4D896'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
+            tag(fmtP(d.p), W - 6, y, '#F4D896', 'r');
+          } else if (d.t === 'l') {
+            var a = ptToXY(p, d.a), b = ptToXY(p, d.b); if (!a || !b) return;
+            ctx.strokeStyle = '#7C9DD4'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+            [a, b].forEach(function (q) { ctx.fillStyle = '#7C9DD4'; ctx.beginPath(); ctx.arc(q.x, q.y, 3, 0, 6.2832); ctx.fill(); });
+          }
+        });
+        if (PEND && PEND.pane === p && PEND.cur) {
+          var pa = ptToXY(p, PEND.a), pb = ptToXY(p, PEND.cur);
+          if (pa && pb) { ctx.strokeStyle = '#7C9DD4'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]); }
+        }
+        if (MEAS && MEAS.pane === p && MEAS.b) {
+          var m1 = ptToXY(p, MEAS.a), m2 = ptToXY(p, MEAS.b);
+          if (m1 && m2) {
+            var dp = MEAS.b.p - MEAS.a.p, pct = MEAS.a.p ? dp / MEAS.a.p * 100 : 0, up = dp >= 0, col = up ? '#88D498' : '#F4A9A8';
+            var bars = Math.round(Math.abs(tToIdx(p, MEAS.b.t) - tToIdx(p, MEAS.a.t)));
+            ctx.globalAlpha = 0.14; ctx.fillStyle = col; ctx.fillRect(Math.min(m1.x, m2.x), Math.min(m1.y, m2.y), Math.abs(m2.x - m1.x), Math.abs(m2.y - m1.y)); ctx.globalAlpha = 1;
+            ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); ctx.stroke();
+            var txt = (up ? '+' : '') + fmtP(dp) + ' (' + (up ? '+' : '') + pct.toFixed(2) + '%) · ' + bars + ' velas · ' + fmtDur(MEAS.b.t - MEAS.a.t);
+            ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8;
+            tag(txt, Math.max(2, Math.min(W - tw - 2, m2.x + 8)), m2.y + (up ? -16 : 16), col);
+          }
+        }
+      });
+    } };
+    var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
+    return { attached: function (prm) { p.drawReq = prm.requestUpdate; }, detached: function () { p.drawReq = null; }, paneViews: function () { return [view]; }, updateAllViews: function () {} };
+  }
+  function hookDraw(p) {
+    p.series.attachPrimitive(makeDrawPrimitive(p));
+    var handle = function (param) {
+      if (TOOL === 'cur' || !p.chart || !param || !param.point) return;
+      var pt = evToPt(p, param.point); if (!pt) return;
+      if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
+      else if (TOOL === 'l') {
+        if (!PEND || PEND.pane !== p) PEND = { pane: p, a: pt, cur: pt };
+        else { DR.push({ t: 'l', a: PEND.a, b: pt }); PEND = null; drSave(); redrawAll(); }
+      } else if (TOOL === 'm') {
+        var old = MEAS && MEAS.pane;
+        if (!MEAS || MEAS.fixed || MEAS.pane !== p) MEAS = { pane: p, a: pt, b: pt, fixed: false };
+        else { MEAS.b = pt; MEAS.fixed = true; }
+        redrawAll(); if (old && old !== p && old.drawReq) old.drawReq();
+      } else if (TOOL === 'x') {
+        var best = -1, bd = 10;
+        DR.forEach(function (d, i) {
+          var dist = 1e9;
+          if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
+          else { var a = ptToXY(p, d.a), b = ptToXY(p, d.b); if (a && b) dist = distSeg(param.point.x, param.point.y, a, b); }
+          if (dist < bd) { bd = dist; best = i; }
+        });
+        if (best >= 0) { DR.splice(best, 1); drSave(); redrawAll(); }
+      }
+      if (p.drawReq) p.drawReq();
+    };
+    // clic propio (no depende del detector de doble clic del gráfico): sin arrastre y menos de 5 px
+    if (p.clickDown) p.cv.removeEventListener('pointerdown', p.clickDown);
+    if (p.clickUp) p.cv.removeEventListener('pointerup', p.clickUp);
+    var dn = null;
+    p.clickDown = function (e) { dn = { x: e.clientX, y: e.clientY }; };
+    p.clickUp = function (e) {
+      if (!dn || TOOL === 'cur') return;
+      var moved = Math.hypot(e.clientX - dn.x, e.clientY - dn.y); dn = null;
+      if (moved > 5) return;
+      var r = p.cv.getBoundingClientRect();
+      handle({ point: { x: e.clientX - r.left, y: e.clientY - r.top } });
+    };
+    p.cv.addEventListener('pointerdown', p.clickDown);
+    p.cv.addEventListener('pointerup', p.clickUp);
+    p.chart.subscribeCrosshairMove(function (param) {
+      if (!param || !param.point) return;
+      if (PEND && PEND.pane === p) { var q = evToPt(p, param.point); if (q) { PEND.cur = q; if (p.drawReq) p.drawReq(); } }
+      if (MEAS && MEAS.pane === p && !MEAS.fixed) { var r = evToPt(p, param.point); if (r) { MEAS.b = r; if (p.drawReq) p.drawReq(); } }
+    });
+  }
+  function setTool(t) {
+    TOOL = t; PEND = null; if (t !== 'm') MEAS = null;
+    document.querySelectorAll('#top .tl').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); });
+    PN.forEach(function (q) { q.cv.style.cursor = t === 'cur' ? '' : (t === 'x' ? 'not-allowed' : 'crosshair'); });
+    redrawAll();
+  }
+
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
@@ -446,6 +574,8 @@
     if (cfg.fibo) { try { chart.timeScale().applyOptions({ rightOffset: 14 }); } catch (e) {} }
     p.chart = chart; p.series = series;
     drawOps(p);
+    hookDraw(p);
+    p.cv.style.cursor = TOOL === 'cur' ? '' : (TOOL === 'x' ? 'not-allowed' : 'crosshair');
     p.ro = new ResizeObserver(function () { if (p.chart) p.chart.applyOptions({ width: p.cv.clientWidth, height: p.cv.clientHeight || 300 }); });
     p.ro.observe(p.cv);
     chart.subscribeCrosshairMove(function (param) {
@@ -534,10 +664,22 @@
       var v = inp.value.trim().toUpperCase().replace(/[-_ ]?USDT$/, '').replace(/[^A-Z0-9]/g, '');
       if (!v) { inp.value = S.symbol; return; }
       inp.value = v;
-      if (v !== S.symbol) { S.symbol = v; save(); OPS.at = 0; PN.forEach(renderPane); }
+      if (v !== S.symbol) { S.symbol = v; save(); OPS.at = 0; PEND = null; MEAS = null; drLoad(); PN.forEach(renderPane); }
     }
     inp.onchange = applySym;
     inp.onkeydown = function (e) { if (e.key === 'Enter') { applySym(); inp.blur(); } };
+    drLoad();
+    document.querySelectorAll('#top .tl').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
+    var clr = $('clr'), clrT = null;
+    clr.onclick = function () {
+      if (clr.getAttribute('data-sure')) { clearTimeout(clrT); clr.removeAttribute('data-sure'); clr.textContent = 'Borrar todo'; DR = []; drSave(); redrawAll(); return; }
+      clr.setAttribute('data-sure', '1'); clr.textContent = '¿Seguro? (clic otra vez)';
+      clrT = setTimeout(function () { clr.removeAttribute('data-sure'); clr.textContent = 'Borrar todo'; }, 3000);
+    };
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (PEND || MEAS) { PEND = null; MEAS = null; redrawAll(); } else if (TOOL !== 'cur') setTool('cur');
+    });
     var op = $('ops'); op.checked = S.ops; op.onchange = function () { S.ops = op.checked; save(); if (!S.ops) setOpsInfo(''); PN.forEach(drawOps); };
     var sy = $('sync'); sy.checked = S.sync; sy.onchange = function () { S.sync = sy.checked; save(); if (!S.sync) PN.forEach(function (o) { try { o.chart && o.chart.clearCrosshairPosition(); } catch (e) {} }); };
     document.querySelectorAll('#top [data-l]').forEach(function (b) { b.onclick = function () { setLayout(+b.getAttribute('data-l')); }; });
