@@ -286,7 +286,7 @@
   var IVS = [['1m','1m'],['3m','3m'],['5m','5m'],['15m','15m'],['30m','30m'],['1h','1h'],['4h','4h'],['1D','1d'],['3D','3d'],['1W','1w']];
   var EMA_COLS = { 12: '#e2e8f0', 25: '#00c9a7', 200: '#ff4d6a' };
   var COMMON = ['BTC','ETH','SOL','BNB','XRP','ADA','DOGE','AVAX','LINK','DOT','HBAR','OP','AAVE','SAND','APE','ARB','NEAR','ATOM','LTC','TON'];
-  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, ses: false, sesh: 0, sesm: 'bolsa', liq: false, liqT: [true, true, true, true, true], fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
+  function defPane(iv) { return { iv: iv, ema: { 12: false, 25: false, 200: false }, cross: false, crossCirc: false, vpm: false, vpa: false, vpw: false, vpd: false, vph: 0, osc: 'none', ses: false, sesh: 0, sesm: 'bolsa', liq: false, liqT: [true, true, true, true, true], fibo: false, grade: 'Mayor', retr: false, zz: true, grid: true }; }
   var S = { layout: 3, symbol: 'BTC', sync: true, ops: true, auto: true, panes: [defPane('1d'), defPane('15m'), defPane('4h')] };
   try {
     var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
@@ -1054,6 +1054,7 @@
     });
     if (cfg.cross) { try { p.crossList = calcCrosses(cs); } catch (e) {} }
     if (cfg.liq) liqRefresh(p);
+    if (p.oscA) oscRefresh(p);
   }
   async function autoTick() {
     if (!S.auto || document.hidden || autoBusy) return;
@@ -1081,8 +1082,78 @@
 
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
+    if (p.oscMaskEl) { try { p.oscMaskEl.remove(); } catch (e) {} p.oscMaskEl = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
   }
+
+  /* ===== Osciladores (RSI, Estocástico) en la parte baja del mismo gráfico ===== */
+  function calcRSI(cs, n) {
+    var out = [], g = 0, l = 0;
+    for (var i = 0; i < cs.length; i++) {
+      if (i === 0) { out.push(null); continue; }
+      var d = cs[i].close - cs[i - 1].close, up = d > 0 ? d : 0, dn = d < 0 ? -d : 0;
+      if (i <= n) { g += up; l += dn; if (i < n) { out.push(null); continue; } g /= n; l /= n; }
+      else { g = (g * (n - 1) + up) / n; l = (l * (n - 1) + dn) / n; }
+      out.push(l === 0 ? 100 : 100 - 100 / (1 + g / l));
+    }
+    return out;
+  }
+  function smaArr(a, n) {
+    var out = [];
+    for (var i = 0; i < a.length; i++) {
+      if (i < n - 1) { out.push(null); continue; }
+      var sum = 0, ok = true; for (var j = i - n + 1; j <= i; j++) { if (a[j] == null) { ok = false; break; } sum += a[j]; }
+      out.push(ok ? sum / n : null);
+    }
+    return out;
+  }
+  function calcStoch(cs, n, k1, d1) {
+    var raw = [];
+    for (var i = 0; i < cs.length; i++) {
+      if (i < n - 1) { raw.push(null); continue; }
+      var hi = -Infinity, lo = Infinity; for (var j = i - n + 1; j <= i; j++) { if (cs[j].high > hi) hi = cs[j].high; if (cs[j].low < lo) lo = cs[j].low; }
+      raw.push(hi === lo ? 50 : (cs[i].close - lo) / (hi - lo) * 100);
+    }
+    var k = smaArr(raw, k1); return { k: k, d: smaArr(k, d1) };
+  }
+  function oscData(cs, type) {
+    var mk = function (arr) { var o = []; for (var i = 0; i < cs.length; i++) if (arr[i] != null) o.push({ time: cs[i].time, value: arr[i] }); return o; };
+    if (type === 'rsi') return { a: mk(calcRSI(cs, 14)) };
+    var st = calcStoch(cs, 14, 3, 3); return { a: mk(st.k), b: mk(st.d) };
+  }
+  function oscAttach(p, chart, series, cfg) {
+    p.oscA = p.oscB = null;
+    if (!cfg.osc || cfg.osc === 'none') return;
+    series.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.30 } });
+    var base = { priceScaleId: 'osc', priceLineVisible: false, lineWidth: 1, crosshairMarkerVisible: false };
+    var rsi = cfg.osc === 'rsi';
+    p.oscA = chart.addLineSeries(Object.assign({ color: rsi ? '#B39DDB' : '#4C8DFF', lastValueVisible: false, title: '' }, base));
+    chart.priceScale('osc').applyOptions({ scaleMargins: { top: 0.74, bottom: 0.02 }, visible: false, autoScale: false });
+    var lv = rsi ? [30, 70] : [20, 80];
+    lv.forEach(function (v) { p.oscA.createPriceLine({ price: v, color: '#5a6178', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: String(v) }); });
+    if (!rsi) p.oscB = chart.addLineSeries(Object.assign({ color: '#FFA94D', lastValueVisible: false, title: '' }, base));
+    p.oscA.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } });
+    oscRefresh(p);
+  }
+  function oscRefresh(p) {
+    var cfg = S.panes[p.idx]; if (!p.oscA || !cfg || !p.candles.length) return;
+    var d = oscData(p.candles, cfg.osc);
+    try { p.oscA.setData(d.a); if (p.oscB && d.b) p.oscB.setData(d.b); } catch (e) {}
+    oscMask(p);
+  }
+  function oscMask(p) {
+    var cfg = S.panes[p.idx];
+    if (p.oscMaskEl) { p.oscMaskEl.remove(); p.oscMaskEl = null; }
+    if (!p.oscA || !p.chart) return;
+    var H = p.cv.clientHeight, tsH = 28, plot = H - tsH, w = 0;
+    try { w = p.chart.priceScale('right').width(); } catch (e) {}
+    var d = oscData(p.candles, cfg.osc), la = d.a.length ? d.a[d.a.length - 1].value : null, lb = d.b && d.b.length ? d.b[d.b.length - 1].value : null;
+    var el = document.createElement('div'); el.style.cssText = 'position:absolute;right:0;z-index:3;background:#1a1d29;border-left:1px solid #3a3f52;font-size:11px;line-height:15px;padding:2px 4px;box-sizing:border-box;pointer-events:none;width:' + (w || 70) + 'px;top:' + Math.round(plot * 0.73) + 'px;height:' + Math.round(plot * 0.27) + 'px;';
+    var f = function (v) { return v == null ? '—' : v.toFixed(1); };
+    el.innerHTML = cfg.osc === 'rsi' ? '<span style="color:#B39DDB">RSI ' + f(la) + '</span>' : '<span style="color:#4C8DFF">%K ' + f(la) + '</span><br><span style="color:#FFA94D">%D ' + f(lb) + '</span>';
+    p.cv.appendChild(el); p.oscMaskEl = el;
+  }
+  function oscAllowed(i) { return S.layout === 1 || S.layout === 2 || (S.layout === 3 && i === 2); }
 
   async function renderPane(p) {
     var cfg = S.panes[p.idx], tok = ++p.token;
@@ -1121,13 +1192,14 @@
       } catch (e) { console.warn('fibo', e); }
     }
     attachIndicators(p, series, cfg, tok);
+    if (oscAllowed(p.idx)) { try { oscAttach(p, chart, series, cfg); } catch (e) { console.warn('osc', e); } }
     chart.timeScale().fitContent();
     if (cfg.fibo) { try { chart.timeScale().applyOptions({ rightOffset: 14 }); } catch (e) {} }
     p.chart = chart; p.series = series;
     drawOps(p);
     hookDraw(p);
     p.cv.style.cursor = TOOL === 'cur' ? '' : (TOOL === 'x' ? 'not-allowed' : 'crosshair');
-    p.ro = new ResizeObserver(function () { if (p.chart) p.chart.applyOptions({ width: p.cv.clientWidth, height: p.cv.clientHeight || 300 }); });
+    p.ro = new ResizeObserver(function () { if (p.chart) { p.chart.applyOptions({ width: p.cv.clientWidth, height: p.cv.clientHeight || 300 }); if (p.oscA) oscMask(p); } });
     p.ro.observe(p.cv);
     chart.subscribeCrosshairMove(function (param) {
       if (!S.sync || syncing) return;
@@ -1170,6 +1242,7 @@
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub"><input type="checkbox" data-k="retr"' + ck(c.retr) + '> Retrocesos</label>' +
       '<label class="sub"><input type="checkbox" data-k="zz"' + ck(c.zz) + '> ZigZag</label><hr>' +
+      (oscAllowed(i) ? '<label>Oscilador <select data-k="osc">' + [['none', 'Ninguno'], ['rsi', 'RSI (14)'], ['stoch', 'Estocástico (14,3,3)']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (c.osc || 'none') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label><hr>' : '') +
       '<label><input type="checkbox" data-k="grid"' + ck(c.grid) + '> Cuadrícula</label>';
   }
 
@@ -1217,7 +1290,7 @@
           var t = ev.target, k = t.getAttribute('data-k'); if (!k) return;
           var c = S.panes[i];
           if (k === 'ema12') c.ema[12] = t.checked; else if (k === 'ema25') c.ema[25] = t.checked; else if (k === 'ema200') c.ema[200] = t.checked;
-          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else if (/^liqT[0-4]$/.test(k)) { c.liqT = (c.liqT || [true, true, true, true, true]).slice(); c.liqT[+k.charAt(4)] = t.checked; } else if (k === 'sesh') c.sesh = parseInt(t.value, 10) || 0; else if (k === 'sesm') c.sesm = t.value; else c[k] = t.checked;
+          else if (k === 'grade') c.grade = t.value; else if (k === 'vph') c.vph = parseInt(t.value, 10) || 0; else if (/^liqT[0-4]$/.test(k)) { c.liqT = (c.liqT || [true, true, true, true, true]).slice(); c.liqT[+k.charAt(4)] = t.checked; } else if (k === 'sesh') c.sesh = parseInt(t.value, 10) || 0; else if (k === 'sesm') c.sesm = t.value; else if (k === 'osc') c.osc = t.value; else c[k] = t.checked;
           save(); renderPane(p);
         };
       })(i);
