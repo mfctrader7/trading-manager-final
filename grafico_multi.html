@@ -547,8 +547,8 @@
   var VP_CFG = {
     m: { name: 'VPRF Mensual', tag: 'M', lower: '1h', rows: 1000, va: 70, widthDays: 30, widthPct: 45, poc: '#EF5350', vah: '#FB8C00', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['4h', '1d', '3d', '1w'] },
     a: { name: 'VPRF Anual', tag: 'A', lower: '1d', rows: 1000, va: 70, widthDays: 365, widthPct: 45, poc: '#EF5350', vah: '#E53935', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1d', '3d', '1w'] },
-    w: { name: 'VPRF Semanal', tag: 'S', lower: '15m', rows: 1000, va: 70, widthDays: 7, widthPct: 45, poc: '#EF5350', vah: '#AB47BC', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['5m', '15m', '1h', '4h'] },
-    d: { name: 'VPRF Diario', tag: 'D', lower: '5m', rows: 1000, va: 70, widthDays: 1, widthPct: 45, poc: '#EF5350', vah: '#FFCA28', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1m', '5m', '15m', '1h'] }
+    w: { name: 'VPRF Semanal', tag: 'S', lower: '15m', rows: 1000, va: 70, widthDays: 7, widthPct: 45, poc: '#EF5350', vah: '#FFCA28', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['5m', '15m', '1h', '4h'] },
+    d: { name: 'VPRF Diario', tag: 'D', lower: '5m', rows: 1000, va: 70, widthDays: 1, widthPct: 45, poc: '#EF5350', vah: '#42A5F5', up: 'rgba(38,198,218,0.35)', dn: 'rgba(239,83,80,0.35)', vis: ['1m', '5m', '15m', '1h'] }
   };
         function profileOf(d, cfg, start, end, pstart) {
             var cur = d.filter(function(c) { return c.time >= start && c.time < end; });
