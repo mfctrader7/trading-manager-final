@@ -1153,16 +1153,23 @@
     var d = oscData(p.candles, cfg.osc), la = d.a.length ? d.a[d.a.length - 1].value : null, lb = d.b && d.b.length ? d.b[d.b.length - 1].value : null;
     var top0 = Math.round(plot * 0.73), el = document.createElement('div');
     el.style.cssText = 'position:absolute;right:0;z-index:3;background:#1a1d29;border-left:1px solid #3a3f52;pointer-events:none;overflow:hidden;width:' + (w || 70) + 'px;top:' + top0 + 'px;height:' + Math.round(plot * 0.27) + 'px;';
-    var any = false;
+    var any = false, tags = [];
     var tag = function (v, bg, fg) {
       if (v == null) return;
       var y = p.oscA.priceToCoordinate(v); if (y == null) return; any = true;
-      var t = document.createElement('div');
-      t.style.cssText = 'position:absolute;left:2px;right:0;height:16px;line-height:16px;text-align:center;font-size:11px;background:' + bg + ';color:' + fg + ';top:' + Math.round(y - top0 - 8) + 'px;';
-      t.textContent = v.toFixed(1); el.appendChild(t);
+      tags.push({ v: v, y: y - top0 - 8, bg: bg, fg: fg });
     };
     if (cfg.osc === 'rsi') { tag(55, '#3DBE6C', '#fff'); tag(45, '#E5484D', '#fff'); tag(la, '#fff', '#111'); }
     else { tag(la, '#fff', '#111'); tag(lb, '#FFA94D', '#111'); }
+    tags.sort(function (a, b) { return a.y - b.y; });
+    for (var q = 1; q < tags.length; q++) if (tags[q].y - tags[q - 1].y < 17) tags[q].y = tags[q - 1].y + 17;
+    var hh = Math.round(plot * 0.27); var over = tags.length ? tags[tags.length - 1].y + 16 - hh : 0;
+    if (over > 0) tags.forEach(function (t) { t.y -= over; });
+    tags.forEach(function (t) {
+      var d2 = document.createElement('div');
+      d2.style.cssText = 'position:absolute;left:2px;right:0;height:16px;line-height:16px;text-align:center;font-size:11px;background:' + t.bg + ';color:' + t.fg + ';top:' + Math.round(t.y) + 'px;';
+      d2.textContent = t.v.toFixed(1); el.appendChild(d2);
+    });
     p.cv.appendChild(el); p.oscMaskEl = el;
     if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
   }
