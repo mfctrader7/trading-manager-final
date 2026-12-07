@@ -16027,9 +16027,9 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
         function idb() { return new Promise(function(res) { try { var r = indexedDB.open('tm_chart', 1); r.onupgradeneeded = function() { r.result.createObjectStore('c'); }; r.onsuccess = function() { res(r.result); }; r.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cachePut(k, v) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').put(v, k); } catch (e) {} }
-        async function fetchBingx(sym, iv, fromMs) {
+        async function fetchBingx(sym, iv, fromMs, toMs) {
             try {
-                var r = await fetch('/api/bingx-public?path=/openApi/swap/v3/quote/klines&symbol=' + sym + '-USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs);
+                var r = await fetch('/api/bingx-public?path=/openApi/swap/v3/quote/klines&symbol=' + sym + '-USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs + (toMs ? '&endTime=' + toMs : ''));
                 if (!r.ok) return null;
                 var d = await r.json();
                 if (!d || !Array.isArray(d.data) || !d.data.length) return null;
@@ -16037,8 +16037,8 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                     .filter(function(c) { return isFinite(c.open) && isFinite(c.close); }).sort(function(a, b) { return a.time - b.time; });
             } catch (e) { return null; }
         }
-        async function fetchBinanceR(sym, iv, fromMs) {
-            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs);
+        async function fetchBinanceR(sym, iv, fromMs, toMs) {
+            var d = await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000&startTime=' + fromMs + (toMs ? '&endTime=' + toMs : ''));
             if (!Array.isArray(d) || !d.length) return null;
             return d.map(function(x) { return { time: Math.floor(x[0] / 1000), open: parseFloat(x[1]), high: parseFloat(x[2]), low: parseFloat(x[3]), close: parseFloat(x[4]), volume: parseFloat(x[5]) }; });
         }
@@ -16084,6 +16084,22 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
             got.forEach(function(c) { map[c.time] = c; });
             var all = Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) { return a.time - b.time; });
             if (!all.length) return null;
+            // Detectar huecos internos (cripto opera 24/7) y volver a pedir solo esos tramos
+            var holes = [];
+            for (var gi = 1; gi < all.length; gi++) if (all[gi].time - all[gi - 1].time > step * 1.5) holes.push([all[gi - 1].time, all[gi].time]);
+            if (holes.length) {
+                var filled = 0;
+                for (var hi = 0; hi < Math.min(holes.length, 12); hi++) {
+                    var fromH = (holes[hi][0] + step) * 1000, toH = (holes[hi][1] - step) * 1000;
+                    var fill = await fetchBingx(sym, iv, fromH, toH);
+                    if (!fill || !fill.length) fill = await fetchBinanceR(sym, iv, fromH, toH);
+                    if (fill && fill.length) { fill.forEach(function(c) { if (c.time * 1000 >= fromH && c.time * 1000 <= toH) { map[c.time] = c; filled++; } }); }
+                }
+                all = Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) { return a.time - b.time; });
+                var left = 0; for (var gj = 1; gj < all.length; gj++) if (all[gj].time - all[gj - 1].time > step * 1.5) left++;
+                console.info('[velas] ' + key + ': ' + holes.length + ' hueco(s) detectado(s), ' + filled + ' vela(s) recuperada(s), ' + left + ' hueco(s) restante(s)');
+                got = got.concat([{ time: 0 }]);   // forzar guardado en caché
+            }
             if (got.length || headFrom !== null) cachePut(key, { c: all, src: used || src, upd: Date.now(), req0: Math.min(nowS - want * step, (cached && cached.req0) || Infinity) });
             return { candles: all, src: used || src };
         }
