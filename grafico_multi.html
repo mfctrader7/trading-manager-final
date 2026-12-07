@@ -933,6 +933,7 @@
           var y = sr.priceToCoordinate(z.price); if (y == null) return;
           var x0 = Math.max(0, xm.xAt(tToIdx(p, z.t))); if (x0 > W) return;
           ctx.strokeStyle = LIQ_COL[tier]; ctx.lineWidth = liqWidth(z.secs); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
+          if (cfg.liqLbl === false) return;
           for (var i = 0; i < ys.length; i++) if (Math.abs(ys[i] - y) < 11) return;      // etiqueta solo si hay sitio
           ys.push(y);
           var txt = 'LIQ ' + (z.high ? '▲' : '▼'); ctx.font = '10px sans-serif'; var tw = ctx.measureText(txt).width + 8;
@@ -1155,6 +1156,7 @@
       '<label><input type="checkbox" data-k="vpa"' + ck(c.vpa) + '> VPRF Anual <span class="mut">(1D–1W)</span></label>' +
       '<label><input type="checkbox" data-k="vpw"' + ck(c.vpw) + '> VPRF Semanal <span class="mut">(5m–4h)</span></label>' +
       '<label><input type="checkbox" data-k="vpd"' + ck(c.vpd) + '> VPRF Diario <span class="mut">(1m–1h)</span></label>' +
+      '<label class="sub">Perfiles anteriores <span class="mut">(de los VPRF)</span> <select data-k="vph">' + [0, 1, 2, 3, 6, 12].map(function (n) { return '<option value="' + n + '"' + (n === (c.vph || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label><hr>' +
       '<label><input type="checkbox" data-k="ses"' + ck(c.ses) + '> Aperturas de sesión <span class="mut">(OD · EU · WS, hasta 4h)</span></label>' +
       '<label class="sub">Días anteriores <select data-k="sesh">' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<option value="' + n + '"' + (n === (c.sesh || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub">Horario <select data-k="sesm"><option value="bolsa"' + (c.sesm !== 'utc' ? ' selected' : '') + '>Por bolsa (verano auto)</option><option value="utc"' + (c.sesm === 'utc' ? ' selected' : '') + '>UTC fijo</option></select></label><hr>' +
@@ -1162,8 +1164,8 @@
       '<label class="sub" style="gap:8px">' + [['0', '#2962FF', 'hoy'], ['1', '#FDD835', 'semana'], ['2', '#FB8C00', 'mes'], ['3', '#AB47BC', 'semestre'], ['4', '#E53935', '+6 meses']].map(function (t) {
         var on = (c.liqT || [])[+t[0]] !== false;
         return '<span title="' + t[2] + '" style="display:inline-flex;align-items:center;gap:2px"><input type="checkbox" data-k="liqT' + t[0] + '"' + (on ? ' checked' : '') + '><i style="width:9px;height:9px;border-radius:2px;background:' + t[1] + ';display:inline-block"></i></span>';
-      }).join('') + '</label><hr>' +
-      '<label class="sub">Perfiles anteriores <select data-k="vph">' + [0, 1, 2, 3, 6, 12].map(function (n) { return '<option value="' + n + '"' + (n === (c.vph || 0) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label><hr>' +
+      }).join('') + '</label>' +
+      '<label class="sub"><input type="checkbox" data-k="liqLbl"' + ck(c.liqLbl !== false) + '> Mostrar etiquetas</label><hr>' +
       '<label><input type="checkbox" data-k="fibo"' + ck(c.fibo) + '> Fibonacci automático</label>' +
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub"><input type="checkbox" data-k="retr"' + ck(c.retr) + '> Retrocesos</label>' +
