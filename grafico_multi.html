@@ -1972,6 +1972,7 @@
     document.querySelectorAll('#top [data-l]').forEach(function (b) { b.onclick = function () { setLayout(+b.getAttribute('data-l')); }; });
     $('shot').onclick = function () { doShot(false); };
     $('shotc').onclick = function () { doShot(true); };
+    try { if (/[?&]tab=1\b/.test(location.search) && window.parent === window) { $('back').style.display = 'none'; } } catch (e) {}
     $('back').onclick = function () {
       try { if (window.parent !== window && typeof window.parent._reactSetView === 'function') { window.parent._reactSetView('dashboard'); return; } } catch (e) {}
       location.href = '/';
