@@ -1203,31 +1203,100 @@
     }
     var k = smaArr(raw, k1); return { k: k, d: smaArr(k, d1) };
   }
-  function oscData(cs, type) {
+  function oscData(cs, type, p) {
+    if (type === 'spot') return p && p.flowOut ? p.flowOut : { a: [], b: [] };
     var mk = function (arr) { var o = []; for (var i = 0; i < cs.length; i++) if (arr[i] != null) o.push({ time: cs[i].time, value: arr[i] }); return o; };
     if (type === 'rsi') return { a: mk(calcRSI(cs, 14)) };
     var st = calcStoch(cs, 14, 3, 3); return { a: mk(st.k), b: mk(st.d) };
   }
+  /* ===== Flujo spot vs futuros (Binance): delta de compra agresiva por mercado ===== */
+  var FLOWC = {}, FLOW_N = 14;
+  async function flowLoad(sym, iv) {
+    var key = sym + '|' + iv, hit = FLOWC[key];
+    if (hit && Date.now() - hit.at < 20000) return hit.d;
+    var parse = function (a) {
+      if (!Array.isArray(a)) return null; var m = {};
+      a.forEach(function (x) { var v = parseFloat(x[5]), tb = parseFloat(x[9]); m[Math.floor(x[0] / 1000)] = { v: v, d: 2 * tb - v }; });
+      return m;
+    };
+    var sp = null, fu = null;
+    try { sp = parse(await getJSON('/api/v3/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000')); } catch (e) {}
+    try { var r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + sym + 'USDT&interval=' + iv + '&limit=1000'); if (r.ok) fu = parse(await r.json()); } catch (e) {}
+    var oi = null, OIP = { '5m': 1, '15m': 1, '30m': 1, '1h': 1, '2h': 1, '4h': 1, '1d': 1 };
+    if (OIP[iv]) {
+      try {
+        var ro = await fetch('https://fapi.binance.com/futures/data/openInterestHist?symbol=' + sym + 'USDT&period=' + iv + '&limit=500');
+        if (ro.ok) { var ja = await ro.json(); if (Array.isArray(ja) && ja.length) { oi = {}; ja.forEach(function (x) { oi[Math.floor(x.timestamp / 1000)] = parseFloat(x.sumOpenInterest); }); } }
+      } catch (e) {}
+    }
+    var d = { sp: sp, fu: fu, oi: oi }; FLOWC[key] = { at: Date.now(), d: d }; return d;
+  }
+  function flowCalc(cs, fl) {
+    var A = [], B = [], sh = null, qa = [], qb = [], q = [];
+    if (!fl || !fl.sp || !fl.fu) return { a: A, b: B, h: [], share: null, oiLast: null };
+    for (var i = 0; i < cs.length; i++) {
+      var t = cs[i].time, s0 = fl.sp[t], f0 = fl.fu[t];
+      q.push(s0 && f0 ? { sv: s0.v, sd: s0.d, fv: f0.v, fd: f0.d } : null);
+      var from = Math.max(0, q.length - FLOW_N), sv = 0, sd = 0, fv = 0, fd = 0, ok = 0;
+      for (var j = from; j < q.length; j++) if (q[j]) { sv += q[j].sv; sd += q[j].sd; fv += q[j].fv; fd += q[j].fd; ok++; }
+      if (ok < FLOW_N / 2 || !sv || !fv) continue;
+      A.push({ time: t, value: sd / sv * 100 }); B.push({ time: t, value: fd / fv * 100 });
+      sh = sv / (sv + fv) * 100;
+    }
+    var H = [], oiLast = null;
+    if (fl.oi) {
+      var ts = [], vals = [];
+      for (var k = 0; k < cs.length; k++) { var ov = fl.oi[cs[k].time]; ts.push(cs[k].time); vals.push(ov == null ? null : ov); }
+      for (var m = FLOW_N; m < cs.length; m++) {
+        if (vals[m] == null || vals[m - FLOW_N] == null || !vals[m - FLOW_N]) continue;
+        var dv = (vals[m] - vals[m - FLOW_N]) / vals[m - FLOW_N] * 100; oiLast = dv;
+        H.push({ time: ts[m], value: dv, color: dv >= 0 ? 'rgba(61,190,108,0.45)' : 'rgba(229,72,77,0.45)' });
+      }
+    }
+    return { a: A, b: B, h: H, share: sh, oiLast: oiLast };
+  }
+
   var OSC_LV = {
     rsi: [[70, '#E5484D', 0], [55, '#3DBE6C', 1], [50, '#8A91A5', 2], [45, '#E5484D', 1], [30, '#3DBE6C', 0]],
-    stoch: [[80, '#E5484D', 0], [50, '#8A91A5', 2], [20, '#3DBE6C', 0]]
+    stoch: [[80, '#E5484D', 0], [50, '#8A91A5', 2], [20, '#3DBE6C', 0]],
+    spot: [[0, '#8A91A5', 2]]
   };
   function oscAttach(p, chart, series, cfg) {
     p.oscA = p.oscB = null;
     if (!cfg.osc || cfg.osc === 'none') return;
     series.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.30 } });
     var base = { priceScaleId: 'osc', priceLineVisible: false, lineWidth: 1, crosshairMarkerVisible: false, lastValueVisible: false, title: '' };
-    var rsi = cfg.osc === 'rsi';
-    p.oscA = chart.addLineSeries(Object.assign({ color: '#FFFFFF' }, base));
+    var rsi = cfg.osc === 'rsi', spot = cfg.osc === 'spot';
+    p.oscA = chart.addLineSeries(Object.assign({ color: spot ? '#4C8DFF' : '#FFFFFF' }, base));
     chart.priceScale('osc').applyOptions({ scaleMargins: { top: 0.74, bottom: 0.02 }, visible: false, autoScale: true });
     OSC_LV[cfg.osc].forEach(function (l) { p.oscA.createPriceLine({ price: l[0], color: l[1], lineWidth: 1, lineStyle: l[2], axisLabelVisible: false, title: '' }); });
     if (!rsi) p.oscB = chart.addLineSeries(Object.assign({ color: '#FFA94D' }, base));
-    p.oscA.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } });
+    if (!spot) p.oscA.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } });
+    else {
+      p.flowM = { a: 10, h: 1 };
+      p.oscA.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: -p.flowM.a, maxValue: p.flowM.a } }; } });
+      p.oscB.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: -p.flowM.a, maxValue: p.flowM.a } }; } });
+      p.oscH = chart.addHistogramSeries({ priceScaleId: 'oi', priceLineVisible: false, lastValueVisible: false, title: '' });
+      chart.priceScale('oi').applyOptions({ scaleMargins: { top: 0.74, bottom: 0.02 }, visible: false, autoScale: true });
+      p.oscH.applyOptions({ autoscaleInfoProvider: function () { return { priceRange: { minValue: -p.flowM.h, maxValue: p.flowM.h } }; } });
+    }
     oscRefresh(p);
   }
   function oscRefresh(p) {
     var cfg = S.panes[p.idx]; if (!p.oscA || !cfg || !p.candles.length) return;
-    var d = oscData(p.candles, cfg.osc);
+    if (cfg.osc === 'spot') {
+      var pk = p.token;
+      flowLoad(S.symbol, cfg.iv).then(function (fl) {
+        if (pk !== p.token || !p.oscA) return;
+        p.flowOut = flowCalc(p.candles, fl); p.flowOk = !!(fl && fl.sp && fl.fu);
+        var mx = function (arr) { var m = 0; arr.forEach(function (x) { if (Math.abs(x.value) > m) m = Math.abs(x.value); }); return m; };
+        p.flowM.a = Math.max(5, Math.max(mx(p.flowOut.a), mx(p.flowOut.b)) * 1.1); p.flowM.h = Math.max(0.5, mx(p.flowOut.h || []) * 1.1);
+        try { p.oscA.setData(p.flowOut.a); if (p.oscB) p.oscB.setData(p.flowOut.b); if (p.oscH) p.oscH.setData(p.flowOut.h || []); } catch (e) {}
+        oscMask(p);
+      });
+      return;
+    }
+    var d = oscData(p.candles, cfg.osc, p);
     try { p.oscA.setData(d.a); if (p.oscB && d.b) p.oscB.setData(d.b); } catch (e) {}
     oscMask(p);
   }
@@ -1237,7 +1306,7 @@
     if (!p.oscA || !p.chart) return;
     var H = p.cv.clientHeight, tsH = 28, plot = H - tsH, w = 0;
     try { w = p.chart.priceScale('right').width(); } catch (e) {}
-    var d = oscData(p.candles, cfg.osc), la = d.a.length ? d.a[d.a.length - 1].value : null, lb = d.b && d.b.length ? d.b[d.b.length - 1].value : null;
+    var d = oscData(p.candles, cfg.osc, p), la = d.a.length ? d.a[d.a.length - 1].value : null, lb = d.b && d.b.length ? d.b[d.b.length - 1].value : null;
     var top0 = Math.round(plot * 0.73), el = document.createElement('div');
     el.style.cssText = 'position:absolute;right:0;z-index:3;background:#1a1d29;border-left:1px solid #3a3f52;pointer-events:none;overflow:hidden;width:' + (w || 70) + 'px;top:' + top0 + 'px;height:' + Math.round(plot * 0.27) + 'px;';
     var any = false, tags = [];
@@ -1247,6 +1316,7 @@
       tags.push({ v: v, y: y - top0 - 8, bg: bg, fg: fg });
     };
     if (cfg.osc === 'rsi') { tag(55, '#3DBE6C', '#fff'); tag(45, '#E5484D', '#fff'); tag(la, '#fff', '#111'); }
+    else if (cfg.osc === 'spot') { tag(la, '#4C8DFF', '#fff'); tag(lb, '#FFA94D', '#111'); }
     else { tag(la, '#fff', '#111'); tag(lb, '#FFA94D', '#111'); }
     tags.sort(function (a, b) { return a.y - b.y; });
     for (var q = 1; q < tags.length; q++) if (tags[q].y - tags[q - 1].y < 17) tags[q].y = tags[q - 1].y + 17;
@@ -1257,6 +1327,12 @@
       d2.style.cssText = 'position:absolute;left:2px;right:0;height:16px;line-height:16px;text-align:center;font-size:11px;background:' + t.bg + ';color:' + t.fg + ';top:' + Math.round(t.y) + 'px;';
       d2.textContent = t.v.toFixed(1); el.appendChild(d2);
     });
+    if (cfg.osc === 'spot') {
+      var nt = document.createElement('div');
+      nt.style.cssText = 'position:absolute;left:3px;right:3px;top:2px;font-size:10px;line-height:12px;color:#8A91A5;text-align:center;';
+      nt.innerHTML = p.flowOk === false ? 'sin datos<br>spot/futuros' : (p.flowOut && p.flowOut.share != null ? 'Spot<br><b style="color:#cfd6e4">' + p.flowOut.share.toFixed(0) + '%</b> vol' + (p.flowOut.oiLast != null ? '<br>OI<br><b style="color:' + (p.flowOut.oiLast >= 0 ? '#3DBE6C' : '#E5484D') + '">' + (p.flowOut.oiLast >= 0 ? '+' : '') + p.flowOut.oiLast.toFixed(1) + '%</b>' : '') : '…');
+      el.appendChild(nt);
+    }
     p.cv.appendChild(el); p.oscMaskEl = el;
     if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
   }
@@ -1358,7 +1434,7 @@
       '<label class="sub">Grado <select data-k="grade">' + ['Menor', 'Intermedio', 'Mayor'].map(function (g) { return '<option' + (g === c.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label>' +
       '<label class="sub"><input type="checkbox" data-k="retr"' + ck(c.retr) + '> Retrocesos</label>' +
       '<label class="sub"><input type="checkbox" data-k="zz"' + ck(c.zz) + '> ZigZag</label><hr>' +
-      (oscAllowed(i) ? '<label>Oscilador <select data-k="osc">' + [['none', 'Ninguno'], ['rsi', 'RSI (14)'], ['stoch', 'Estocástico (14,3,3)']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (c.osc || 'none') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label><hr>' : '') +
+      (oscAllowed(i) ? '<label>Oscilador <select data-k="osc">' + [['none', 'Ninguno'], ['rsi', 'RSI (14)'], ['stoch', 'Estocástico (14,3,3)'], ['spot', 'Spot vs Futuros (Binance)']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (c.osc || 'none') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label><hr>' : '') +
       '<label><input type="checkbox" data-k="grid"' + ck(c.grid) + '> Cuadrícula</label>';
   }
 
