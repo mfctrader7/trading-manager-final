@@ -1103,6 +1103,12 @@
         });
         ctx.textAlign = 'left';
       }
+      if (p.oscCapEl) {
+        var kr = p.oscCapEl.getBoundingClientRect(), kx = (kr.left - r.left) * dpr + x, ky = (kr.top - r.top) * dpr + y;
+        ctx.fillStyle = 'rgba(26,29,41,0.85)'; ctx.fillRect(kx, ky, kr.width * dpr, kr.height * dpr);
+        ctx.fillStyle = getComputedStyle(p.oscCapEl).color; ctx.font = Math.round(11 * dpr) + 'px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(p.oscCapEl.textContent, kx + 6 * dpr, ky + kr.height * dpr / 2);
+      }
       ctx.restore();
       ctx.strokeStyle = '#3a3f52'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, hh);
       var lbl = S.symbol + ' · ' + ivLabel(S.panes[p.idx].iv);
@@ -1192,6 +1198,7 @@
   function destroyPane(p) {
     if (p.ro) { try { p.ro.disconnect(); } catch (e) {} p.ro = null; }
     if (p.oscMaskEl) { try { p.oscMaskEl.remove(); } catch (e) {} p.oscMaskEl = null; }
+    if (p.oscCapEl) { try { p.oscCapEl.remove(); } catch (e) {} p.oscCapEl = null; }
     if (p.chart) { try { p.chart.remove(); } catch (e) {} p.chart = null; p.series = null; }
   }
 
@@ -1255,7 +1262,7 @@
   }
   function flowCalc(cs, fl) {
     var A = [], B = [], sh = null, qa = [], qb = [], q = [];
-    if (!fl || !fl.sp || !fl.fu) return { a: A, b: B, h: [], share: null, oiLast: null };
+    if (!fl || !fl.sp || !fl.fu) return { a: A, b: B, h: [], share: null, oiLast: null, verdict: null };
     for (var i = 0; i < cs.length; i++) {
       var t = cs[i].time, s0 = fl.sp[t], f0 = fl.fu[t];
       q.push(s0 && f0 ? { sv: s0.v, sd: s0.d, fv: f0.v, fd: f0.d } : null);
@@ -1275,7 +1282,26 @@
         H.push({ time: ts[m], value: dv, color: dv >= 0 ? 'rgba(61,190,108,0.45)' : 'rgba(229,72,77,0.45)' });
       }
     }
-    return { a: A, b: B, h: H, share: sh, oiLast: oiLast };
+    var out = { a: A, b: B, h: H, share: sh, oiLast: oiLast };
+    out.verdict = flowVerdict(cs, out);
+    return out;
+  }
+  function flowVerdict(cs, o) {
+    var n = cs.length; if (n <= FLOW_N || !o.a.length || !o.b.length) return null;
+    var dp = (cs[n - 1].close - cs[n - 1 - FLOW_N].close) / cs[n - 1 - FLOW_N].close * 100;
+    var sp = o.a[o.a.length - 1].value, fu = o.b[o.b.length - 1].value, oi = o.oiLast;
+    var pu = dp > 0.2, pd = dp < -0.2, G = '#3DBE6C', R = '#E5484D', Y = '#E0B341', N = '#8A91A5';
+    if (oi == null) {
+      if (sp > 0 && fu > 0) return { t: 'Compra agresiva en spot y futuros', c: G };
+      if (sp < 0 && fu < 0) return { t: 'Venta agresiva en spot y futuros', c: R };
+      return { t: 'Spot y futuros no coinciden', c: Y };
+    }
+    var ou = oi > 0.3, od = oi < -0.3;
+    if (pu && ou) return sp > 0 && fu > 0 ? { t: 'Sube con dinero nuevo en ambos mercados (sólida)', c: G } : fu > 0 ? { t: 'Sube apalancada, sin spot (frágil)', c: Y } : { t: 'Sube con OI al alza (lectura mixta)', c: Y };
+    if (pu && od) return { t: 'Sube por cierre de cortos, sin dinero nuevo (débil)', c: Y };
+    if (pd && ou) return sp < 0 && fu < 0 ? { t: 'Cae con cortos nuevos en ambos mercados (fuerte)', c: R } : { t: 'Cae con OI al alza (lectura mixta)', c: Y };
+    if (pd && od) return { t: 'Cae por cierre de largos (posible agotamiento)', c: Y };
+    return { t: 'Sin lectura clara (precio lateral u OI estable)', c: N };
   }
 
   var OSC_LV = {
@@ -1325,6 +1351,7 @@
   function oscMask(p, retry) {
     var cfg = S.panes[p.idx];
     if (p.oscMaskEl) { p.oscMaskEl.remove(); p.oscMaskEl = null; }
+    if (p.oscCapEl) { p.oscCapEl.remove(); p.oscCapEl = null; }
     if (!p.oscA || !p.chart) return;
     var H = p.cv.clientHeight, tsH = 28, plot = H - tsH, w = 0;
     try { w = p.chart.priceScale('right').width(); } catch (e) {}
@@ -1350,10 +1377,18 @@
       d2.textContent = t.v.toFixed(1); el.appendChild(d2);
     });
     if (cfg.osc === 'spot') {
-      var nt = document.createElement('div');
-      nt.style.cssText = 'position:absolute;left:3px;right:3px;top:2px;font-size:10px;line-height:12px;color:#8A91A5;text-align:center;';
-      nt.innerHTML = p.flowOk === false ? 'sin datos<br>spot/futuros' : (p.flowOut && p.flowOut.share != null ? 'Spot<br><b style="color:#cfd6e4">' + p.flowOut.share.toFixed(0) + '%</b> vol' + (p.flowOut.oiLast != null ? '<br>OI<br><b style="color:' + (p.flowOut.oiLast >= 0 ? '#3DBE6C' : '#E5484D') + '">' + (p.flowOut.oiLast >= 0 ? '+' : '') + p.flowOut.oiLast.toFixed(1) + '%</b>' : '') : '…');
+      var nt = document.createElement('div'), lowest = 0;
+      tags.forEach(function (t) { if (t.y + 16 > lowest) lowest = t.y + 16; });
+      var ntop = Math.min(Math.max(lowest + 3, 2), hh - 26);
+      nt.style.cssText = 'position:absolute;left:3px;right:3px;top:' + Math.round(ntop) + 'px;font-size:10px;line-height:12px;color:#8A91A5;text-align:center;';
+      var fo = p.flowOut;
+      nt.innerHTML = p.flowOk === false ? 'sin datos<br>spot/fut.' : (fo && fo.share != null ? 'Spot <b style="color:#cfd6e4">' + fo.share.toFixed(0) + '%</b>' + (fo.oiLast != null ? '<br>OI <b style="color:' + (fo.oiLast >= 0 ? '#3DBE6C' : '#E5484D') + '">' + (fo.oiLast >= 0 ? '+' : '') + fo.oiLast.toFixed(1) + '%</b>' : '') : '…');
       el.appendChild(nt);
+      if (fo && fo.verdict) {
+        var cap = document.createElement('div');
+        cap.style.cssText = 'position:absolute;left:8px;z-index:3;pointer-events:none;font-size:11px;line-height:14px;padding:1px 6px;border-radius:3px;background:rgba(26,29,41,0.82);color:' + fo.verdict.c + ';top:' + (top0 + 3) + 'px;';
+        cap.textContent = fo.verdict.t; p.cv.appendChild(cap); p.oscCapEl = cap;
+      }
     }
     p.cv.appendChild(el); p.oscMaskEl = el;
     if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
