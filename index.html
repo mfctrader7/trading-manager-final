@@ -8803,6 +8803,17 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                 );
             }
 
+            // VISTA GRÁFICO MULTI-PANEL (página independiente mostrada a pantalla completa)
+            if (currentView === 'grafico-multi') {
+                window._reactSetView = setCurrentView;
+                return React.createElement('iframe', {
+                    src: '/grafico_multi.html',
+                    title: 'Gráfico multi-panel',
+                    allow: 'fullscreen; clipboard-write',
+                    style: { position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', border: 0, zIndex: 9999, background: '#1a1d29' }
+                });
+            }
+
             // VISTA ACTIVOS
             if (currentView === 'graficos') {
                 const allSymbols = Object.keys(COINGECKO_IDS).sort();
@@ -12521,6 +12532,7 @@ window.renderProjChartFn = function(capital, r, totalOps, step) {
                                 }, '📊 Herramientas ', React.createElement('span', { style: { fontSize: '0.65rem', opacity: 0.7 } }, openDropdown === 'tools' ? '▲' : '▼')),
                                 openDropdown === 'tools' && React.createElement('div', { style: dropdownMenuStyle },
                                     React.createElement('button', { onClick: () => { setCurrentView('graficos'); setOpenDropdown(null); }, style: dropdownItemStyle }, '📊 Gráficos'),
+                                    React.createElement('button', { onClick: () => { setCurrentView('grafico-multi'); setOpenDropdown(null); }, style: dropdownItemStyle }, '🧩 Gráfico multi-panel'),
                                     React.createElement('button', { onClick: () => { setDcaResult(null); setDcaError(''); setCurrentView('dca-simulator'); setOpenDropdown(null); }, style: dropdownItemStyle }, '🎯 Estrategias DCA'),
                                     React.createElement('button', { onClick: () => { loadPriceHistory('BTC'); setPhSelectedAsset('BTC'); setCurrentView('price-history'); setOpenDropdown(null); }, style: dropdownItemStyle }, '📈 Historial Precios'),
                                     React.createElement('button', { onClick: () => { setCurrentView('analisis-tecnico'); setOpenDropdown(null); }, style: { ...dropdownItemStyle, color: '#A78BFA', borderTop: '1px solid rgba(58,63,82,0.5)', marginTop: '0.25rem', paddingTop: '0.6rem' } }, '📊 Análisis Técnico'),
