@@ -1,5 +1,20 @@
 {
   "rewrites": [
-    { "source": "/api/bingx", "destination": "/api/bingx" }
+    {
+      "source": "/api/bingx",
+      "destination": "/api/bingx"
+    },
+    {
+      "source": "/panel",
+      "destination": "https://trading-data-ten.vercel.app/dashboard/index.html"
+    },
+    {
+      "source": "/panel/",
+      "destination": "https://trading-data-ten.vercel.app/dashboard/index.html"
+    },
+    {
+      "source": "/estado/:path*",
+      "destination": "https://trading-data-ten.vercel.app/estado/:path*"
+    }
   ]
 }
