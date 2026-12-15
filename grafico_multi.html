@@ -1753,6 +1753,7 @@
     var cfg = S.panes[p.idx];
     if (p.oscMaskEl) { p.oscMaskEl.remove(); p.oscMaskEl = null; }
     if (p.oscCapEl) { p.oscCapEl.remove(); p.oscCapEl = null; }
+    if (p.oscBandEl) { p.oscBandEl.remove(); p.oscBandEl = null; }
     if (!p.oscA || !p.chart) return;
     var H = p.cv.clientHeight, tsH = 28, plot = H - tsH, w = 0;
     try { w = p.chart.priceScale('right').width(); } catch (e) {}
@@ -1791,6 +1792,9 @@
         cap.textContent = fo.verdict.t; p.cv.appendChild(cap); p.oscCapEl = cap;
       }
     }
+    var bd = document.createElement('div');
+    bd.style.cssText = 'position:absolute;left:0;right:' + (w || 70) + 'px;top:' + top0 + 'px;height:' + Math.round(plot * 0.27) + 'px;background:rgba(124,157,212,0.05);border-top:1px solid #4a5068;pointer-events:none;z-index:2;';
+    p.cv.appendChild(bd); p.oscBandEl = bd;
     p.cv.appendChild(el); p.oscMaskEl = el;
     if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
   }
@@ -1815,6 +1819,32 @@
       timeScale: { borderColor: '#3a3f52', timeVisible: true, secondsVisible: false }
     });
     var series = chart.addCandlestickSeries({ upColor: '#88D498', downColor: '#F4A9A8', borderUpColor: '#88D498', borderDownColor: '#F4A9A8', wickUpColor: '#88D498', wickDownColor: '#F4A9A8' });
+    /* Con un indicador abajo (RSI, estocástico, spot/futuros), las capas del gráfico (Fibo, dibujos, cruces, zonas…) no se pintan sobre su zona: así no se mezclan con la línea del indicador. */
+    (function () {
+      try {
+        var ap = series.attachPrimitive.bind(series);
+        series.attachPrimitive = function (prim) {
+          try {
+            var pvs = prim.paneViews;
+            prim.paneViews = function () {
+              return pvs.call(prim).map(function (v) {
+                return { zOrder: function () { return v.zOrder(); }, renderer: function () {
+                  var r = v.renderer(); if (!r) return r;
+                  var wrap = function (fn) { return function (target) {
+                    var c = S.panes[p.idx];
+                    if (!c || !c.osc || c.osc === 'none') return fn.call(r, target);
+                    target.useMediaCoordinateSpace(function (sc) { var x = sc.context; x.save(); x.beginPath(); x.rect(0, 0, sc.mediaSize.width, sc.mediaSize.height * 0.73); x.clip(); });
+                    try { fn.call(r, target); } finally { target.useMediaCoordinateSpace(function (sc) { sc.context.restore(); }); }
+                  }; };
+                  var o = {}; if (r.draw) o.draw = wrap(r.draw); if (r.drawBackground) o.drawBackground = wrap(r.drawBackground); return o;
+                } };
+              });
+            };
+          } catch (e) {}
+          return ap(prim);
+        };
+      } catch (e) {}
+    })();
     var prec = precOf(candles[candles.length - 1].close);
     series.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
     series.setData(candles);
