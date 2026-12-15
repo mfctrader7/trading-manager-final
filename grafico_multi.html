@@ -1833,8 +1833,15 @@
                   var wrap = function (fn) { return function (target) {
                     var c = S.panes[p.idx];
                     if (!c || !c.osc || c.osc === 'none') return fn.call(r, target);
-                    target.useMediaCoordinateSpace(function (sc) { var x = sc.context; x.save(); x.beginPath(); x.rect(0, 0, sc.mediaSize.width, sc.mediaSize.height * 0.73); x.clip(); });
-                    try { fn.call(r, target); } finally { target.useMediaCoordinateSpace(function (sc) { sc.context.restore(); }); }
+                    /* el recorte se aplica dentro de cada bloque de dibujo, porque la librería restaura el estado al terminar cada uno */
+                    var wt = Object.create(target);
+                    wt.useMediaCoordinateSpace = function (cb) { return target.useMediaCoordinateSpace(function (sc) {
+                      var x = sc.context; x.save(); x.beginPath(); x.rect(0, 0, sc.mediaSize.width, sc.mediaSize.height * 0.73); x.clip();
+                      try { return cb(sc); } finally { x.restore(); } }); };
+                    wt.useBitmapCoordinateSpace = function (cb) { return target.useBitmapCoordinateSpace(function (sc) {
+                      var x = sc.context; x.save(); x.beginPath(); x.rect(0, 0, sc.bitmapSize.width, sc.bitmapSize.height * 0.73); x.clip();
+                      try { return cb(sc); } finally { x.restore(); } }); };
+                    return fn.call(r, wt);
                   }; };
                   var o = {}; if (r.draw) o.draw = wrap(r.draw); if (r.drawBackground) o.drawBackground = wrap(r.drawBackground); return o;
                 } };
