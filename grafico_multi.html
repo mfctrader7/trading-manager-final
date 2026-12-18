@@ -833,7 +833,18 @@
     if (l >= n - 1) return c[n - 1].time + (l - (n - 1)) * st;
     var i = Math.floor(l); return c[i].time + (l - i) * (c[i + 1].time - c[i].time);
   }
-  function ptToXY(p, pt) { var l = tToIdx(p, pt.t); if (l == null) return null; var x = p.chart.timeScale().logicalToCoordinate(l), y = p.series.priceToCoordinate(pt.p); return (x == null || y == null) ? null : { x: x, y: y }; }
+  function xOfL(p, l) {
+    // posición x de un índice lógico. El gráfico devuelve 0 (borde izquierdo) para las velas que están fuera de la vista por la izquierda,
+    // así que se calcula con dos velas visibles como referencia y se extrapola en línea recta.
+    var ts = p.chart.timeScale(), vr = null;
+    try { vr = ts.getVisibleLogicalRange(); } catch (e) {}
+    if (vr) {
+      var k = Math.floor((vr.from + vr.to) / 2), xk = ts.logicalToCoordinate(k), xk1 = ts.logicalToCoordinate(k + 1);
+      if (xk != null && xk1 != null && xk1 !== xk) return xk + (l - k) * (xk1 - xk);
+    }
+    return ts.logicalToCoordinate(l);
+  }
+  function ptToXY(p, pt) { var l = tToIdx(p, pt.t); if (l == null) return null; var x = xOfL(p, l), y = p.series.priceToCoordinate(pt.p); return (x == null || y == null) ? null : { x: x, y: y }; }
   function evToPt(p, point) {
     var l = p.chart.timeScale().coordinateToLogical(point.x), pr = p.series.coordinateToPrice(point.y);
     if (l == null || pr == null) return null; var t = idxToT(p, l); return t == null ? null : { t: t, p: pr };
@@ -886,7 +897,7 @@
             ctx.strokeStyle = '#F4D896'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
             tag(fmtP(d.p), W - 6, y, '#F4D896', 'r');
           } else if (d.t === 'v') {
-            var lv = tToIdx(p, d.tm); if (lv == null) return; var xv = p.chart.timeScale().logicalToCoordinate(lv); if (xv == null || xv < 0 || xv > W) return;
+            var lv = tToIdx(p, d.tm); if (lv == null) return; var xv = xOfL(p, lv); if (xv == null || xv < 0 || xv > W) return;
             var H = scope.mediaSize.height;
             ctx.strokeStyle = '#F4D896'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(xv, 0); ctx.lineTo(xv, H); ctx.stroke(); ctx.setLineDash([]);
             var dv = new Date(d.tm * 1000), z2 = function (n) { return (n < 10 ? '0' : '') + n; };
@@ -965,7 +976,7 @@
           var dist = 1e9;
           if (!drVisible(d, p)) return;
           if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
-          else if (d.t === 'v') { var lq = tToIdx(p, d.tm); var xq = lq == null ? null : p.chart.timeScale().logicalToCoordinate(lq); if (xq != null) dist = Math.abs(xq - param.point.x); }
+          else if (d.t === 'v') { var lq = tToIdx(p, d.tm); var xq = lq == null ? null : xOfL(p, lq); if (xq != null) dist = Math.abs(xq - param.point.x); }
           else if (d.t === 'f') {
             var fa = ptToXY(p, d.a), xm2 = xMapper(p, p.chart);
             if (fa && xm2) {
