@@ -99,7 +99,7 @@
     </div>
     <div class="r2">
       <span class="grp"><span class="mut">Herramientas</span>
-      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><select class="btn" id="fscope" title="Dónde se verá el Fibo que dibujes a partir de ahora"><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
+      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><select class="btn" id="fscope" title="Dónde se verá el Fibo que dibujes a partir de ahora"><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="v" title="Línea vertical: un clic. Marca una fecha y hora y se ve en los 3 paneles">Vertical</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
     </div>
   </div>
   <div id="main"><div id="grid"></div><div id="side"></div></div>
@@ -885,6 +885,15 @@
             var y = p.series.priceToCoordinate(d.p); if (y == null) return;
             ctx.strokeStyle = '#F4D896'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
             tag(fmtP(d.p), W - 6, y, '#F4D896', 'r');
+          } else if (d.t === 'v') {
+            var lv = tToIdx(p, d.tm); if (lv == null) return; var xv = p.chart.timeScale().logicalToCoordinate(lv); if (xv == null || xv < 0 || xv > W) return;
+            var H = scope.mediaSize.height;
+            ctx.strokeStyle = '#F4D896'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(xv, 0); ctx.lineTo(xv, H); ctx.stroke(); ctx.setLineDash([]);
+            var dv = new Date(d.tm * 1000), z2 = function (n) { return (n < 10 ? '0' : '') + n; };
+            var txv = z2(dv.getUTCDate()) + '/' + z2(dv.getUTCMonth() + 1) + '/' + String(dv.getUTCFullYear()).slice(2) + ' ' + z2(dv.getUTCHours()) + ':' + z2(dv.getUTCMinutes());
+            ctx.font = '11px sans-serif'; var twv = ctx.measureText(txv).width + 8, lxv = Math.max(2, Math.min(W - twv - 2, xv - twv / 2));
+            ctx.globalAlpha = 0.9; ctx.fillStyle = '#1a1d29'; ctx.fillRect(lxv, 4, twv, 18); ctx.globalAlpha = 1;
+            ctx.strokeStyle = '#F4D896'; ctx.strokeRect(lxv, 4, twv, 18); ctx.fillStyle = '#F4D896'; ctx.textBaseline = 'middle'; ctx.fillText(txv, lxv + 4, 13);
           } else if (d.t === 'l') {
             var a = ptToXY(p, d.a), b = ptToXY(p, d.b); if (!a || !b) return;
             ctx.strokeStyle = '#7C9DD4'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -937,6 +946,7 @@
       var pt = evToPt(p, param.point); if (!pt) return;
       if (TOOL === 'f') pt = snapPt(p, pt, param.point);
       if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
+      else if (TOOL === 'v') { DR.push({ t: 'v', tm: pt.t }); drSave(); redrawAll(); }
       else if (TOOL === 'l' || TOOL === 'r' || TOOL === 'f') {
         if (!PEND || PEND.pane !== p) PEND = { pane: p, kind: TOOL, a: pt, cur: pt };
         else {
@@ -955,6 +965,7 @@
           var dist = 1e9;
           if (!drVisible(d, p)) return;
           if (d.t === 'h') { var y = p.series.priceToCoordinate(d.p); if (y != null) dist = Math.abs(y - param.point.y); }
+          else if (d.t === 'v') { var lq = tToIdx(p, d.tm); var xq = lq == null ? null : p.chart.timeScale().logicalToCoordinate(lq); if (xq != null) dist = Math.abs(xq - param.point.x); }
           else if (d.t === 'f') {
             var fa = ptToXY(p, d.a), xm2 = xMapper(p, p.chart);
             if (fa && xm2) {
