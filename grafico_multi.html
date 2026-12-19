@@ -1016,8 +1016,9 @@
     var dn = null;
     p.clickDown = function (e) { dn = { x: e.clientX, y: e.clientY }; };
     p.clickUp = function (e) {
-      if (!dn || TOOL === 'cur') return;
+      if (!dn) return;
       var moved = Math.hypot(e.clientX - dn.x, e.clientY - dn.y); dn = null;
+      if (TOOL === 'cur') { if (moved <= 5 && MEAS && MEAS.fixed) { var om = MEAS.pane; MEAS = null; redrawAll(); if (om && om.drawReq) om.drawReq(); } return; }
       if (moved > 5) return;
       var r = p.cv.getBoundingClientRect();
       handle({ point: { x: e.clientX - r.left, y: e.clientY - r.top } });
