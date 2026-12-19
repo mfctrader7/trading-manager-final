@@ -76,6 +76,18 @@
   #side .cb{background:rgba(168,178,193,.05);border:1px solid rgba(168,178,193,.15);color:#A8B2C1;border-radius:6px;padding:4px 10px;cursor:pointer;}
   #side .cb.on{background:rgba(124,157,212,.25);border-color:rgba(124,157,212,.5);color:#7C9DD4;font-weight:700;}
   #side input[type=number]{-moz-appearance:textfield;} #side input::-webkit-outer-spin-button,#side input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+  #tools{flex:none;width:46px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;background:var(--panel);border-right:1px solid var(--line);overflow:visible;position:relative;z-index:30;}
+  #tools .tb{position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:7px;color:var(--mut);cursor:pointer;padding:0;}
+  #tools .tb:hover{background:#2a2e42;color:#fff;}
+  #tools .tb.on{background:#2f3a57;border-color:var(--acc);color:#fff;}
+  #tools .tb b{font-size:11px;}
+  #tools .tsep{width:26px;height:1px;background:var(--line);margin:4px 0;}
+  #tools .tsp{flex:1;}
+  #tools .tb::after{content:attr(data-n);position:absolute;left:44px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#0f111a;color:#E8ECEF;border:1px solid var(--line);border-radius:5px;padding:3px 8px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;}
+  #tools .tb:hover::after{opacity:1;}
+  #tools .tb.sure{background:#5a2330;border-color:#E89BA5;color:#fff;}
+  #tools .tb.sure::after{content:"¿Seguro? Clic otra vez";opacity:1;background:#5a2330;}
+  @media (max-width:900px){#tools{width:auto;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);padding:4px 8px;}#tools .tsep{width:1px;height:26px;margin:0 4px;}#tools .tsp{display:none;}#tools .tb::after{display:none;}}
   @media (max-width:900px){#main{flex-direction:column;}#side{width:auto;max-height:45vh;border-left:0;border-top:1px solid var(--line);}}
 </style>
 </head>
@@ -97,12 +109,8 @@
       <span class="seg"><button class="btn" id="shot" title="Descarga una imagen PNG con los paneles, el activo y la fecha">📷 Imagen</button><button class="btn" id="shotc" title="Copia la imagen para pegarla directamente (WhatsApp, diario, etc.)">Copiar imagen</button><button class="btn" id="fs">Pantalla completa</button></span>
       <button class="btn" id="back" title="Volver a Operativa">← Operativa</button>
     </div>
-    <div class="r2">
-      <span class="grp"><span class="mut">Herramientas</span>
-      <button class="btn tl on" data-tool="cur" title="Cursor normal (Esc)">Cursor</button><button class="btn tl" data-tool="m" title="Regla: medición temporal en un panel (clic inicio, clic final)">Regla</button><button class="btn tl" data-tool="r" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)">Rango</button><button class="btn tl" data-tool="f" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana">Fibo</button><select class="btn" id="fscope" title="Dónde se verá el Fibo que dibujes a partir de ahora"><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="btn tl" data-tool="h" title="Línea horizontal: un clic">Horizontal</button><button class="btn tl" data-tool="v" title="Línea vertical: un clic. Marca una fecha y hora y se ve en los 3 paneles">Vertical</button><button class="btn tl" data-tool="l" title="Línea de tendencia: dos clics">Tendencia</button><button class="btn tl" data-tool="x" title="Borrar: clic sobre un dibujo">Borrar</button><button class="btn" id="clr" title="Borra todos los dibujos de este activo">Borrar todo</button></span>
-    </div>
   </div>
-  <div id="main"><div id="grid"></div><div id="side"></div></div>
+  <div id="main"><div id="tools"><button class="tb tl on" data-tool="cur" data-n="Cursor" title="Cursor normal (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 8-6 1.8L10.5 19z"/></svg></button><span class="tsep"></span><button class="tb tl" data-tool="f" data-n="Fibonacci" title="Fibonacci manual: clic en el inicio (0) y clic en el final (1). Se ajusta al máximo/mínimo de la vela más cercana"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 10h18M3 15h18M3 20h18"/><path d="M5 19L19 6" stroke-width="1.3"/></svg></button><button class="tb" id="fscopeb" data-n="Fibo: solo en su TF" title="Dónde se verá el Fibo que dibujes a partir de ahora (clic para cambiar)"><b>TF</b></button><select id="fscope" hidden><option value="tf">Fibo: solo en su TF</option><option value="all">Fibo: en todos los TF</option></select><button class="tb tl" data-tool="l" data-n="Tendencia" title="Línea de tendencia: dos clics"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18L19 6"/><circle cx="5" cy="18" r="2" fill="currentColor"/><circle cx="19" cy="6" r="2" fill="currentColor"/></svg></button><button class="tb tl" data-tool="h" data-n="Horizontal" title="Línea horizontal: un clic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h19"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button><button class="tb tl" data-tool="v" data-n="Vertical" title="Línea vertical: un clic. Marca una fecha y hora y se ve en los 3 paneles"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v19"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button><button class="tb tl" data-tool="r" data-n="Rango" title="Rango de precio y fecha: queda dibujado y sale en los 3 paneles (dos clics)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="1" stroke-dasharray="3 2"/><path d="M12 9v6M9.5 11.5L12 9l2.5 2.5"/></svg></button><span class="tsep"></span><button class="tb tl" data-tool="m" data-n="Regla" title="Regla: medición temporal en un panel (clic inicio, clic final)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M6.5 8v3M10 8v4.5M13.5 8v3M17 8v4.5"/></svg></button><span class="tsep"></span><button class="tb" id="keep" data-n="Mantener herramienta" title="Candado: si está activo, la herramienta no vuelve sola a Cursor después de dibujar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button><span class="tsp"></span><button class="tb tl" data-tool="x" data-n="Borrar dibujo" title="Borrar: clic sobre un dibujo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20h11M5.5 14.5l8.5-8.5a2 2 0 013 0l2 2a2 2 0 010 3L11 19H8z"/><path d="M10 9l5 5"/></svg></button><button class="tb" id="clr" data-n="Borrar todo" title="Borra todos los dibujos de este activo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg></button></div><div id="grid"></div><div id="side"></div></div>
 </div>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script>
@@ -956,20 +964,21 @@
       if (TOOL === 'cur' || !p.chart || !param || !param.point) return;
       var pt = evToPt(p, param.point); if (!pt) return;
       if (TOOL === 'f') pt = snapPt(p, pt, param.point);
-      if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); }
-      else if (TOOL === 'v') { DR.push({ t: 'v', tm: pt.t }); drSave(); redrawAll(); }
+      if (TOOL === 'h') { DR.push({ t: 'h', p: pt.p }); drSave(); redrawAll(); backToCursor(); }
+      else if (TOOL === 'v') { DR.push({ t: 'v', tm: pt.t }); drSave(); redrawAll(); backToCursor(); }
       else if (TOOL === 'l' || TOOL === 'r' || TOOL === 'f') {
         if (!PEND || PEND.pane !== p) PEND = { pane: p, kind: TOOL, a: pt, cur: pt };
         else {
           var nd = { t: TOOL, a: PEND.a, b: pt };
           if (TOOL === 'f') { nd.iv = S.panes[p.idx].iv; nd.s = ($('fscope') || {}).value === 'all' ? 'all' : 'tf'; }
-          DR.push(nd); PEND = null; drSave(); redrawAll();
+          DR.push(nd); PEND = null; drSave(); redrawAll(); backToCursor();
         }
       } else if (TOOL === 'm') {
         var old = MEAS && MEAS.pane;
         if (!MEAS || MEAS.fixed || MEAS.pane !== p) MEAS = { pane: p, a: pt, b: pt, fixed: false };
         else { MEAS.b = pt; MEAS.fixed = true; }
         redrawAll(); if (old && old !== p && old.drawReq) old.drawReq();
+        if (MEAS && MEAS.fixed) backToCursor();
       } else if (TOOL === 'x') {
         var best = -1, bd = 10;
         DR.forEach(function (d, i) {
@@ -1021,9 +1030,11 @@
       if (MEAS && MEAS.pane === p && !MEAS.fixed) { var r = evToPt(p, param.point); if (r) { MEAS.b = r; if (p.drawReq) p.drawReq(); } }
     });
   }
-  function setTool(t) {
-    TOOL = t; PEND = null; if (t !== 'm') MEAS = null;
-    document.querySelectorAll('#top .tl').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); });
+  var KEEP = false; try { KEEP = localStorage.getItem('tm_multi_keep') === '1'; } catch (e) {}
+  function backToCursor() { if (!KEEP && TOOL !== 'cur') setTool('cur', true); }
+  function setTool(t, keepMeas) {
+    TOOL = t; PEND = null; if (t !== 'm' && !keepMeas) MEAS = null;
+    document.querySelectorAll('#tools .tl').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === t); });
     PN.forEach(function (q) { q.cv.style.cursor = t === 'cur' ? '' : (t === 'x' ? 'not-allowed' : 'crosshair'); });
     redrawAll();
   }
@@ -2068,26 +2079,36 @@
     buildGrid();
   }
 
+  function setTitle() { document.title = S.symbol + ' - TMP - Gráficos by MFC'; }
+
   function init() {
     var dl = $('symlist'); COMMON.forEach(function (s) { var o = document.createElement('option'); o.value = s; dl.appendChild(o); });
-    var inp = $('sym'); inp.value = S.symbol;
+    var inp = $('sym'); inp.value = S.symbol; setTitle();
     function applySym() {
       var v = inp.value.trim().toUpperCase().replace(/[-_ ]?USDT$/, '').replace(/[^A-Z0-9]/g, '');
       if (!v) { inp.value = S.symbol; return; }
       inp.value = v;
-      if (v !== S.symbol) { S.symbol = v; save(); OPS.at = 0; PEND = null; MEAS = null; drLoad(); PN.forEach(renderPane); try { sideLoad(); } catch (e) {} }
+      if (v !== S.symbol) { S.symbol = v; save(); setTitle(); OPS.at = 0; PEND = null; MEAS = null; drLoad(); PN.forEach(renderPane); try { sideLoad(); } catch (e) {} }
     }
     inp.onchange = applySym;
     inp.onkeydown = function (e) { if (e.key === 'Enter') { applySym(); inp.blur(); } };
     drLoad();
     var fsc = $('fscope'); try { fsc.value = localStorage.getItem('tm_multi_fscope') === 'all' ? 'all' : 'tf'; } catch (e) {}
     fsc.onchange = function () { try { localStorage.setItem('tm_multi_fscope', fsc.value); } catch (e) {} };
-    document.querySelectorAll('#top .tl').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
+    document.querySelectorAll('#tools .tl').forEach(function (b) { b.onclick = function () { setTool(b.getAttribute('data-tool')); }; });
+    var fb = $('fscopeb');
+    function fbShow() { var all = fsc.value === 'all'; fb.innerHTML = '<b>' + (all ? 'Todos' : 'TF') + '</b>'; fb.setAttribute('data-n', all ? 'Fibo: en todos los TF' : 'Fibo: solo en su TF'); fb.classList.toggle('on', all); }
+    fb.onclick = function () { fsc.value = fsc.value === 'all' ? 'tf' : 'all'; fsc.onchange(); fbShow(); };
+    fbShow();
+    var kp = $('keep');
+    function kpShow() { kp.classList.toggle('on', KEEP); }
+    kp.onclick = function () { KEEP = !KEEP; try { localStorage.setItem('tm_multi_keep', KEEP ? '1' : '0'); } catch (e) {} kpShow(); };
+    kpShow();
     var clr = $('clr'), clrT = null;
     clr.onclick = function () {
-      if (clr.getAttribute('data-sure')) { clearTimeout(clrT); clr.removeAttribute('data-sure'); clr.textContent = 'Borrar todo'; DR = []; drSave(); redrawAll(); return; }
-      clr.setAttribute('data-sure', '1'); clr.textContent = '¿Seguro? (clic otra vez)';
-      clrT = setTimeout(function () { clr.removeAttribute('data-sure'); clr.textContent = 'Borrar todo'; }, 3000);
+      if (clr.classList.contains('sure')) { clearTimeout(clrT); clr.classList.remove('sure'); DR = []; drSave(); redrawAll(); return; }
+      clr.classList.add('sure');
+      clrT = setTimeout(function () { clr.classList.remove('sure'); }, 3000);
     };
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
