@@ -1886,7 +1886,7 @@
     p.cv.appendChild(el); p.oscMaskEl = el;
     if (!any && !retry) setTimeout(function () { if (p.oscA && p.chart) oscMask(p, true); }, 150);
   }
-  function oscAllowed(i) { return S.layout === 1 || S.layout === 2 || (S.layout === 3 && i === 2); }
+  function oscAllowed(i) { return true; }
 
   async function renderPane(p) {
     var cfg = S.panes[p.idx], tok = ++p.token;
