@@ -120,6 +120,8 @@
         var STEP = {'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'17d':1468800,'1M':2592000};
         var TARGET = {'1m':2000,'3m':1500,'5m':1500,'15m':1500,'30m':1500,'1h':1800,'2h':1500,'4h':2000,'8h':2000,'12h':2000,'1d':3000,'3d':1000,'1w':1000,'17d':220,'1M':200};
         function idb() { return new Promise(function(res) { try { var r = indexedDB.open('tm_chart', 1); r.onupgradeneeded = function() { r.result.createObjectStore('c'); }; r.onsuccess = function() { res(r.result); }; r.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
+        function cacheKey(sym, iv) { return 'v2|' + sym + '|' + iv; }   // v2 = velas de Binance spot; las claves antiguas (BingX) ya no se leen
+        function fetcherOf(src) { return src === 'bingx' ? fetchBingx : fetchBinanceR; }
         async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheDel(k) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').delete(k); } catch (e) {} }
         async function cachePut(k, v) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').put(v, k); } catch (e) {} }
@@ -140,7 +142,7 @@
         }
         async function loadCandlesRaw(sym, iv, wantMin, exact) {
             var step = STEP[iv] || 86400, want = exact ? exact : Math.max(TARGET[iv] || 500, wantMin || 0), nowS = Math.floor(Date.now() / 1000);
-            var startS = nowS - want * step, key = sym + '|' + iv, base = [], src = '';
+            var startS = nowS - want * step, key = cacheKey(sym, iv), base = [], src = '';
             var cached = await cacheGet(key);
             var headFrom = null;
             if (cached && cached.c && cached.c.length) {
@@ -149,11 +151,11 @@
                 if (startS < req0 - 3 * step) headFrom = startS;           // faltaba historia más antigua: se pide solo ese tramo
                 startS = Math.max(startS, base[base.length - 1].time - 3 * step);
             }
-            var order = src ? [src] : ['bingx', 'binance'], got = [], used = src;
+            var order = src ? [src] : ['binance', 'bingx'], got = [], used = src;
             for (var f = 0; f < order.length && !got.length; f++) {
                 var from = startS * 1000, guard = 0;
                 while (guard++ < 8) {
-                    var b = await (order[f] === 'bingx' ? fetchBingx : fetchBinanceR)(sym, iv, from);
+                    var b = null; try { b = await fetcherOf(order[f])(sym, iv, from); } catch (e) { b = null; }   // si falla (p. ej. activo no listado en Binance) se pasa a la siguiente fuente
                     if (!b || !b.length) break;
                     got = got.concat(b);
                     var lastT = b[b.length - 1].time;
@@ -167,7 +169,7 @@
             if (headFrom !== null && src) {
                 var hf = headFrom * 1000, hg = 0, stopAt = base[0].time;
                 while (hg++ < 8) {
-                    var hb = await (src === 'bingx' ? fetchBingx : fetchBinanceR)(sym, iv, hf);
+                    var hb = null; try { hb = await fetcherOf(src)(sym, iv, hf); } catch (e) { hb = null; }
                     if (!hb || !hb.length) break;
                     got = got.concat(hb);
                     var hl = hb[hb.length - 1].time;
@@ -187,8 +189,7 @@
                 var filled = 0;
                 for (var hi = 0; hi < Math.min(holes.length, 12); hi++) {
                     var fromH = (holes[hi][0] + step) * 1000, toH = (holes[hi][1] - step) * 1000;
-                    var fill = await fetchBingx(sym, iv, fromH, toH);
-                    if (!fill || !fill.length) fill = await fetchBinanceR(sym, iv, fromH, toH);
+                    var fill = null; try { fill = await fetcherOf(used || src)(sym, iv, fromH, toH); } catch (e) { fill = null; }   // misma fuente que la serie: nunca se mezclan exchanges
                     if (fill && fill.length) { fill.forEach(function(c) { if (c.time * 1000 >= fromH && c.time * 1000 <= toH) { map[c.time] = c; filled++; } }); }
                 }
                 all = Object.keys(map).map(function(k) { return map[k]; }).sort(function(a, b) { return a.time - b.time; });
@@ -1239,8 +1240,8 @@
   }
   async function openAt(sym, tsSec) {
     var key = sym + '|' + tsSec; if (key in OPENC) return OPENC[key];
-    var r = await fetchBingx(sym, '1m', tsSec * 1000, null, 1);
-    if (!r || !r.length) r = await fetchBinanceR(sym, '1m', tsSec * 1000, null, 1);
+    var r = null; try { r = await fetchBinanceR(sym, '1m', tsSec * 1000, null, 1); } catch (e) {}
+    if (!r || !r.length) r = await fetchBingx(sym, '1m', tsSec * 1000, null, 1);
     var px = (r && r.length && Math.abs(r[0].time - tsSec) <= 180) ? r[0].open : null;
     if (px != null) OPENC[key] = px;                                  // solo se guarda si se obtuvo
     return px;
@@ -1639,14 +1640,12 @@
         var step = STEP[iv] || 86400, minLast = Infinity;
         byIv[iv].forEach(function (p) { minLast = Math.min(minLast, p.candles[p.candles.length - 1].time); });
         var need = Math.min(1000, Math.ceil((Date.now() / 1000 - minLast) / step) + 3);
-        var got;
+        var got, fx = fetcherOf(byIv[iv][0].src);   // la vela en vivo viene del mismo exchange que la serie
         if (iv === '17d') {
-          var g1 = await fetchBingx(sym, '1d', null, null, 40);
-          if (!g1 || !g1.length) g1 = await fetchBinanceR(sym, '1d', null, null, 40);
+          var g1 = null; try { g1 = await fx(sym, '1d', null, null, 40); } catch (e) {}
           got = g1 && g1.length ? agg17(g1).slice(-1) : null;
         } else {
-          got = await fetchBingx(sym, iv, null, null, need);
-          if (!got || !got.length) got = await fetchBinanceR(sym, iv, null, null, need);
+          try { got = await fx(sym, iv, null, null, need); } catch (e) { got = null; }
         }
         if (sym !== S.symbol) return;
         if (!got || !got.length) continue;
@@ -1924,8 +1923,8 @@
     try { res = await loadCandles(S.symbol, cfg.iv); } catch (e) { res = null; }
     if (tok !== p.token) return;       // llegó una petición más nueva
     if (!res || !res.candles || !res.candles.length) { p.cv.innerHTML = '<div class="msg">No se encontraron datos para ' + S.symbol + ' (' + ivLabel(cfg.iv) + ')</div>'; return; }
-    var candles = res.candles; p.candles = candles;
-    p.cv.innerHTML = '<div class="lbl">' + S.symbol + ' · ' + ivLabel(cfg.iv) + '</div>';
+    var candles = res.candles; p.candles = candles; p.src = res.src;
+    p.cv.innerHTML = '<div class="lbl">' + S.symbol + ' · ' + ivLabel(cfg.iv) + ' <span style="opacity:.55;font-weight:400">· ' + (res.src === 'bingx' ? '<span style="color:#E0B341">BingX</span>' : 'Binance') + '</span></div>';
     var chart = LightweightCharts.createChart(p.cv, {
       width: p.cv.clientWidth, height: p.cv.clientHeight || 300,
       layout: { background: { color: '#1a1d29' }, textColor: '#A8B2C1' },
@@ -2073,7 +2072,7 @@
           };
           tfs.appendChild(b);
         });
-        el.querySelector('.rl').onclick = async function () { await cacheDel(S.symbol + '|' + S.panes[i].iv); OPS.at = 0; VPC = {}; renderPane(p); };
+        el.querySelector('.rl').onclick = async function () { await cacheDel(cacheKey(S.symbol, S.panes[i].iv)); OPS.at = 0; VPC = {}; renderPane(p); };
         var menu = el.querySelector('.menu'), btn = el.querySelector('.ind');
         menu.innerHTML = menuHtml(i);
         btn.onclick = function (ev) {
