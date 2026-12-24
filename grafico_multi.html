@@ -779,7 +779,7 @@
   }
   function sideToggle(v) { SIDE.open = v == null ? !SIDE.open : v; if (!SIDE.open) cerEnd(); sideSave(); sideRender(true); if (SIDE.open) sideLoad(); else sideLines(); }
   /* ===== Cerradas: diario de operaciones cerradas (solo lectura) ===== */
-  var CER = { loaded: false, loading: false, uid: null, list: [], err: null, sel: null, shown: 40, f: { res: 'all', tipo: 'all', dir: 'all', act: '', per: 'all', d0: '', d1: '', sort: 'fecha' } };
+  var CER = { proj: 0, loaded: false, loading: false, uid: null, list: [], err: null, sel: null, shown: 40, f: { res: 'all', tipo: 'all', dir: 'all', act: '', per: 'all', d0: '', d1: '', sort: 'fecha' } };
   function cerEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function cerSummarize(o) {
     o.entries.sort(function (a, b) { return new Date(a.created_at) - new Date(b.created_at); });
@@ -788,6 +788,13 @@
       var m = parseFloat(x.margin) || 0, e = parseFloat(x.executed) || 0, u = parseFloat(x.units) || 0, p = parseFloat(x.entry_price) || 0;
       sm += m; se += e; su += u; sv += u * p;
       x.ts = Math.floor(new Date(x.created_at).getTime() / 1000); x.px = p;
+    });
+    var cm = 0, ce = 0, cu = 0, cv = 0; o.steps = [];
+    o.entries.forEach(function (x) {
+      var m = parseFloat(x.margin) || 0, e = parseFloat(x.executed) || 0, u = parseFloat(x.units) || 0;
+      cm += m; ce += e; cu += u; cv += u * x.px;
+      var pe = cu > 0 ? cv / cu : x.px, lv = cm > 0 ? ce / cm : o.leverage, lq = lv > 1 ? (short ? pe * (1 + 1 / lv) : pe * (1 - 1 / lv)) : null;
+      o.steps.push({ ts: x.ts, price: x.px, margin: m, lev: lv, liq: lq });
     });
     o.short = short; o.spot = o.kind === 'spot';
     o.sumMargin = sm; o.units = su; o.pepp = su > 0 ? sv / su : 0; o.effLev = sm > 0 ? se / sm : o.leverage;
@@ -800,6 +807,11 @@
     });
     o.closePrice = cu > 0 ? cp / cu : (o.tps.length ? parseFloat(o.tps[o.tps.length - 1].price) : 0);
     o.liquidated = /liquid/i.test(o.notes);
+    o.liq = o.steps.length ? o.steps[o.steps.length - 1].liq : null; o.liqEntries = o.liq;
+    o.extraMargin = (o.pnl < 0 && -o.pnl > sm * 1.01) ? -o.pnl - sm : 0;          // margen adicional implícito (como en el gráfico antiguo)
+    o.totalMargin = sm + o.extraMargin;
+    if (o.extraMargin > 0 && su > 0 && !o.spot) o.liq = short ? o.pepp + o.totalMargin / su : o.pepp - o.totalMargin / su;
+    o.effLevReal = o.totalMargin > 0 ? se / o.totalMargin : o.effLev;
     o.pct = sm > 0 ? o.pnl / sm * 100 : null;
     o.days = o.closeTs && o.t0 ? (o.closeTs - o.t0) / 86400 : 0;
     o.src = o.spot ? 'binance' : 'bingx';          // por defecto, el exchange donde se operó
@@ -884,8 +896,12 @@
         '<div class="ps">' + fmtD(o.t0 * 1000) + ' → ' + fmtD(o.closeTs * 1000) + (o.liquidated ? ' · liquidada' : '') + '</div>' +
         '<div class="big ' + (o.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(o.pnl, true) + '</div>' +
         '<div class="ps">' + (o.pct == null ? '' : fmtPct(o.pct, true) + ' sobre el margen invertido') + '</div>' +
-        kv('Duración', cerDur(o.days)) + kv('Entradas', o.entries.length) + kv('Margen total', fmtU(o.sumMargin)) +
-        kv('PEPP final', fmtP(o.pepp)) + kv('Precio de cierre', fmtP(o.closePrice));
+        kv('Duración', cerDur(o.days)) + kv('Entradas', o.entries.length) + kv(o.extraMargin > 0 ? 'Margen de tus entradas' : 'Margen total', fmtU(o.sumMargin)) +
+        (o.spot ? '' : kv('Apalancamiento de tus entradas', o.effLev.toFixed(2) + 'x', o.effLev >= 5 ? 'warn' : '')) +
+        (o.extraMargin > 0 ? kv('Margen adicional (estimado)', '<span class="warn">+' + fmtU(o.extraMargin) + '</span>') + kv('Apalancamiento real con ese margen', o.effLevReal.toFixed(2) + 'x') : '') +
+        kv('PEPP final', fmtP(o.pepp)) + (o.liq && !o.spot ? kv(o.extraMargin > 0 ? 'Liquidación con el margen adicional' : 'Liquidación estimada', fmtP(o.liq)) : '') +
+        kv('Precio de cierre', fmtP(o.closePrice));
+      h += '</div>' + cerAnalysisHtml(o) + cerTimelineHtml(o) + '<div class="sec">';
       h += '<div class="sh" style="margin-top:10px;">Velas del gráfico</div><div>' +
         '<button class="cb' + (o.src === 'binance' ? ' on' : '') + '" data-act="cerSrc" data-v="binance" style="margin-right:0.35rem;">Binance</button><button class="cb' + (o.src === 'bingx' ? ' on' : '') + '" data-act="cerSrc" data-v="bingx">BingX</button></div>' +
         '<div class="ps" style="margin-top:4px;">Por defecto, el exchange donde se operó (spot → Binance, futuros → BingX).</div>';
@@ -893,6 +909,68 @@
       h += '</div>';
     }
     return h;
+  }
+
+  function cerDay(ts) { return fmtD(ts * 1000).slice(0, 5); }
+  function cerCandlesFor(o) {                          // velas más finas de los paneles que cubren desde la primera entrada
+    var best = null;
+    if (o.crypto !== S.symbol) return null;
+    PN.forEach(function (p) { var c = p.candles; if (!c || c.length < 2 || c[0].time > o.t0) return; if (!best || stepOf(p) < stepOf(best)) best = p; });
+    return best ? { cs: best.candles, iv: S.panes[best.idx].iv } : null;
+  }
+  function cerAnalysisHtml(o) {
+    var C = cerCandlesFor(o), h = '';
+    if (!C) return '<div class="sec"><div class="sh">Análisis de la salida</div><div class="ps">Ningún gráfico abierto cubre esta operación desde su primera entrada. Elige un marco más grande o espera a que carguen las velas.</div></div>';
+    var cs = C.cs, short = o.short, last = o.entries[o.entries.length - 1];
+    var dur = function (a, b) { return cs.filter(function (k) { return k.time >= a && k.time <= b; }); };
+    var h2 = '';
+    // recorrido durante la operación (desde la primera entrada hasta el cierre)
+    var w = dur(o.t0 - 3600, o.closeTs + 3600);
+    if (w.length) {
+      var lo = Infinity, hi = -Infinity; w.forEach(function (k) { if (k.low < lo) lo = k.low; if (k.high > hi) hi = k.high; });
+      var e1 = o.entries[0].px, adv = short ? (hi / e1 - 1) * 100 : (lo / e1 - 1) * 100, fav = short ? (e1 / lo - 1) * 100 : (hi / e1 - 1) * 100;
+      h2 += '<div class="sec"><div class="sh">Durante la operación (desde la 1ª entrada)</div>' +
+        kv('Máximo a favor', '<span class="pos">' + fmtPct(fav, true) + '</span>') + kv('Máximo en contra', '<span class="neg">' + fmtPct(adv, true) + '</span>');
+      if (o.liq && !o.spot) h2 += kv('Distancia a liquidación (1ª entrada)', fmtPct((o.liq / e1 - 1) * 100, true));
+      h2 += '</div>';
+    }
+    // ¿hubo salida? (desde la última entrada), respecto al PEPP final
+    var win = dur(last.ts - 86400, o.closeTs + 3600);
+    if (win.length && o.pepp > 0) {
+      var best = win[0]; win.forEach(function (k) { if (short ? k.low < best.low : k.high > best.high) best = k; });
+      var bp = short ? best.low : best.high, fv = (short ? o.pepp / bp - 1 : bp / o.pepp - 1) * 100, gb = (short ? o.pepp - bp : bp - o.pepp) * o.units;
+      h2 += '<div class="sec"><div class="sh">¿Hubo salida? (desde tu última entrada)</div>' +
+        kv('Mejor precio que dio el mercado', fmtP(bp) + ' · ' + cerDay(best.time), fv > 0 ? 'pos' : 'neg') +
+        kv('Respecto a tu PEPP final', fmtPct(fv, true), fv > 0 ? 'pos' : 'neg') +
+        kv('Resultado si cerrabas todo ahí (sin comisiones)', fmtU(gb, true), gb >= 0 ? 'pos' : 'neg');
+      [0, 0.05, 0.10, 0.20].forEach(function (x) {
+        var tp = short ? o.pepp * (1 - x) : o.pepp * (1 + x), hit = null;
+        for (var q = 0; q < win.length; q++) if (win[q].time >= last.ts && (short ? win[q].low <= tp : win[q].high >= tp)) { hit = win[q]; break; }
+        h2 += kv((x ? 'Objetivo +' + Math.round(x * 100) + '% (' : 'Salida en PEPP (') + fmtP(tp) + ')', hit ? '<span class="pos">✓ ' + cerDay(hit.time) + '</span>' : '<span class="neg">✗ no llegó</span>');
+      });
+      h2 += '<div style="display:flex;gap:0.35rem;margin-top:0.5rem;flex-wrap:wrap;align-items:center;"><span class="ps" style="margin:0;">Dibujar objetivo:</span>';
+      [0.05, 0.10, 0.20].forEach(function (v) { h2 += '<button class="cb' + (CER.proj === v ? ' on' : '') + '" data-act="cerProj" data-v="' + v + '">+' + Math.round(v * 100) + '%</button>'; });
+      h2 += '</div></div>';
+    }
+    // después de salir
+    var tEnd = Math.min(Date.now() / 1000, o.closeTs + 14 * 86400), aft = cs.filter(function (k) { return k.time > o.closeTs && k.time <= tEnd; });
+    if (aft.length >= 2 && o.closePrice > 0) {
+      var bA = aft[0], wA = aft[0]; aft.forEach(function (k) { if (short ? k.low < bA.low : k.high > bA.high) bA = k; if (short ? k.high > wA.high : k.low < wA.low) wA = k; });
+      var pb = short ? bA.low : bA.high, pw = short ? wA.high : wA.low, up = (short ? o.closePrice / pb - 1 : pb / o.closePrice - 1) * 100, dn = (short ? o.closePrice / pw - 1 : pw / o.closePrice - 1) * 100;
+      h2 += '<div class="sec"><div class="sh">Después de tu salida (' + (tEnd < o.closeTs + 14 * 86400 - 3600 ? 'hasta ahora' : '14 días') + ')</div>' +
+        kv('Mejor precio posterior', fmtP(pb) + ' · ' + cerDay(bA.time), up > 0 ? 'pos' : '') + kv('· frente a tu salida', fmtPct(up, true), up > 0 ? 'pos' : '') +
+        kv('Peor precio posterior', fmtP(pw) + ' · ' + cerDay(wA.time)) + kv('· frente a tu salida', fmtPct(dn, true), dn < 0 ? 'neg' : '') + '</div>';
+    }
+    h2 += '<div class="ps" style="margin-top:6px;">Medido con las velas de ' + ivLabel(C.iv) + ' del gráfico (' + (o.src === 'bingx' ? 'BingX' : 'Binance') + ') y el PEPP final; la entrada exacta de cada momento pudo ser distinta.</div>';
+    return h2;
+  }
+  function cerTimelineHtml(o) {
+    var h = '<div class="sec"><div class="sh">Línea de tiempo de entradas</div><table><tr><th>#</th><th>Fecha</th><th>Precio</th><th>Margen</th>' + (o.spot ? '' : '<th>Apal.</th><th>Dist. liq.</th>') + '</tr>';
+    o.steps.forEach(function (st, i) {
+      var dist = st.liq ? (st.liq / st.price - 1) * 100 : null;
+      h += '<tr><td>' + (i + 1) + '</td><td>' + fmtD(st.ts * 1000).slice(0, 5) + '</td><td>' + fmtP(st.price) + '</td><td>' + fx2(st.margin, 0) + '</td>' + (o.spot ? '' : '<td>' + st.lev.toFixed(1) + 'x</td><td>' + (dist == null ? '—' : fmtPct(dist, true)) + '</td>') + '</tr>';
+    });
+    return h + '</table></div>';
   }
   function cerWant(iv) {
     if (!CER.sel || SIDE.tab !== 'cer') return undefined;
@@ -912,6 +990,9 @@
     o.entries.forEach(function (e, i) { pl(e.px, '#F4D896', o.entries.length > 1 ? 'Entrada ' + (i + 1) : 'Entrada'); });
     pl(o.pepp, '#7C9DD4', 'PEPP');
     pl(o.closePrice, o.pnl >= 0 ? '#88D498' : '#F4A9A8', 'Cierre');
+    var vis = function (price, color, title) { if (price && isFinite(price) && price > 0) p.sideLines.push(p.series.createPriceLine({ price: price, color: color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: title })); };
+    if (o.liq && !o.spot) vis(o.liq, '#E89BA5', 'LIQ');
+    if (CER.proj) vis(o.pepp * (o.short ? 1 - CER.proj : 1 + CER.proj), '#B39DDB', 'PEPP ' + (o.short ? '-' : '+') + Math.round(CER.proj * 100) + '%');
   }
   function cerOverlay(p, ctx, W, H, tag) {            // rango de la operación: entrada → cierre, con marcas de momento
     var o = CER.sel; if (!o || SIDE.tab !== 'cer' || o.crypto !== S.symbol || !p.candles || !p.candles.length) return;
@@ -975,6 +1056,7 @@
       if (a === 'tab') { if (SIDE.tab === 'cer' && v !== 'cer') cerEnd(); SIDE.tab = v; sideSave(); sideRender(true); if (v === 'cer') cerLoad(); else sideLoad(); }
       else if (a === 'cerSel') { var oo = CER.list.filter(function (x) { return String(x.id) === v; })[0]; if (oo) cerApply(oo); }
       else if (a === 'cerSrc') { if (CER.sel) { CER.sel.src = v; cerApply(CER.sel); } }
+      else if (a === 'cerProj') { var pv = parseFloat(v); CER.proj = CER.proj === pv ? 0 : pv; sideRender(true); }
       else if (a === 'cerMore') { CER.shown += 40; sideRender(true); }
       else if (a === 'cerReload') { cerLoad(true); }
       else if (a === 'cerClear') { CER.f = { res: 'all', tipo: 'all', dir: 'all', act: '', per: 'all', d0: '', d1: '', sort: CER.f.sort }; CER.shown = 40; sideRender(true); }
