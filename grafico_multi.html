@@ -120,7 +120,8 @@
         var STEP = {'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'17d':1468800,'1M':2592000};
         var TARGET = {'1m':2000,'3m':1500,'5m':1500,'15m':1500,'30m':1500,'1h':1800,'2h':1500,'4h':2000,'8h':2000,'12h':2000,'1d':3000,'3d':1000,'1w':1000,'17d':220,'1M':200};
         function idb() { return new Promise(function(res) { try { var r = indexedDB.open('tm_chart', 1); r.onupgradeneeded = function() { r.result.createObjectStore('c'); }; r.onsuccess = function() { res(r.result); }; r.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
-        function cacheKey(sym, iv) { return 'v2|' + sym + '|' + iv; }   // v2 = velas de Binance spot; las claves antiguas (BingX) ya no se leen
+        var FORCE_SRC = null;   // solo se usa al revisar operaciones cerradas: fuerza el exchange de las velas
+        function cacheKey(sym, iv) { return 'v2|' + (FORCE_SRC ? FORCE_SRC + '|' : '') + sym + '|' + iv; }   // v2 = velas de Binance spot; las claves antiguas (BingX) ya no se leen
         function fetcherOf(src) { return src === 'bingx' ? fetchBingx : fetchBinanceR; }
         async function cacheGet(k) { var db = await idb(); if (!db) return null; return new Promise(function(res) { try { var q = db.transaction('c').objectStore('c').get(k); q.onsuccess = function() { res(q.result || null); }; q.onerror = function() { res(null); }; } catch (e) { res(null); } }); }
         async function cacheDel(k) { var db = await idb(); if (!db) return; try { db.transaction('c', 'readwrite').objectStore('c').delete(k); } catch (e) {} }
@@ -151,7 +152,7 @@
                 if (startS < req0 - 3 * step) headFrom = startS;           // faltaba historia más antigua: se pide solo ese tramo
                 startS = Math.max(startS, base[base.length - 1].time - 3 * step);
             }
-            var order = src ? [src] : ['binance', 'bingx'], got = [], used = src;
+            var order = FORCE_SRC ? [FORCE_SRC] : src ? [src] : ['binance', 'bingx'], got = [], used = src;
             for (var f = 0; f < order.length && !got.length; f++) {
                 var from = startS * 1000, guard = 0;
                 while (guard++ < 8) {
@@ -452,7 +453,7 @@
 
   /* ===== Panel lateral: Operación (solo lectura) y Calculadora ===== */
   var SIDE = { open: false, tab: 'op', sel: null, ops: [], proj: 0.10, projLine: false, myTP: [{ p: '', pct: '' }, { p: '', pct: '' }, { p: '', pct: '' }], myFor: null, dca: {}, dirty: false, res: null };
-  try { var ssv = JSON.parse(localStorage.getItem('tm_multi_panel') || 'null'); if (ssv) { SIDE.open = !!ssv.open; if (ssv.tab === 'calc' || ssv.tab === 'op') SIDE.tab = ssv.tab; } } catch (e) {}
+  try { var ssv = JSON.parse(localStorage.getItem('tm_multi_panel') || 'null'); if (ssv) { SIDE.open = !!ssv.open; if (ssv.tab === 'calc' || ssv.tab === 'op' || ssv.tab === 'cer') SIDE.tab = ssv.tab; } } catch (e) {}
   function sideSave() { try { localStorage.setItem('tm_multi_panel', JSON.stringify({ open: SIDE.open, tab: SIDE.tab })); } catch (e) {} }
   function fmtP(p) { if (p == null || isNaN(p)) return '—'; var d = Math.abs(p) >= 100 ? 2 : Math.abs(p) >= 1 ? 4 : 6; return p.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }); }
   function fmtU(v, sign) { if (v == null || isNaN(v)) return '—'; var s = Math.abs(v).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return (v < 0 ? '-' : (sign ? '+' : '')) + s + ' US$'; }
@@ -730,6 +731,7 @@
     p.sideLines = [];
     if (!SIDE.open || !p.series) return;
     var pl = function (price, color, title, style, w) { if (price && isFinite(price) && price > 0) p.sideLines.push(p.series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
+    if (SIDE.tab === 'cer') { cerLinesPane(p, pl); return; }
     if (SIDE.tab === 'calc') {
       var M = _planRes; if (!M || !M.r) return; var r = M.r;
       r.entries.forEach(function (e, i) { pl(e.price, '#F4D896', i ? 'DCA' + (i + 1) : 'Entrada', 2); });
@@ -755,9 +757,11 @@
     var ae = document.activeElement;
     if (!force && ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT') && el.contains(ae)) { SIDE.dirty = true; return; }
     SIDE.dirty = false;
-    var tabs = '<div style="margin-bottom:0.8rem;"><button class="cb' + (SIDE.tab === 'op' ? ' on' : '') + '" data-act="tab" data-v="op" style="margin-right:0.35rem;">Operación</button><button class="cb' + (SIDE.tab === 'calc' ? ' on' : '') + '" data-act="tab" data-v="calc">Calculadora</button></div>';
+    var tabs = '<div style="margin-bottom:0.8rem;"><button class="cb' + (SIDE.tab === 'op' ? ' on' : '') + '" data-act="tab" data-v="op" style="margin-right:0.35rem;">Operación</button><button class="cb' + (SIDE.tab === 'calc' ? ' on' : '') + '" data-act="tab" data-v="calc" style="margin-right:0.35rem;">Calculadora</button><button class="cb' + (SIDE.tab === 'cer' ? ' on' : '') + '" data-act="tab" data-v="cer">Cerradas</button></div>';
     var st = el.scrollTop, fo = ae && ae.id && el.contains(ae) ? ae.id : null;
-    el.innerHTML = tabs + (SIDE.tab === 'calc' ? calcPanelHtml() : opHtml());
+    var ls = $('cer-list') ? $('cer-list').scrollTop : 0;
+    el.innerHTML = tabs + (SIDE.tab === 'cer' ? cerHtml() : SIDE.tab === 'calc' ? calcPanelHtml() : opHtml());
+    if (SIDE.tab === 'cer' && $('cer-list')) $('cer-list').scrollTop = ls;
     el.scrollTop = st;
     if (fo) { var f = document.getElementById(fo); if (f) { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) {} } }
     if (SIDE.tab === 'op') { runMyTP(); runCalc(); }
@@ -765,6 +769,7 @@
   }
   async function sideLoad() {
     if (!SIDE.open) return;
+    if (SIDE.tab === 'cer') { cerLoad(); return; }
     var sym = S.symbol, res = await loadOps(sym);
     if (sym !== S.symbol) return;
     SIDE.ops = res.list || [];
@@ -772,14 +777,167 @@
     if (SIDE.myFor !== SIDE.sel) sideInitTP(sideOp());
     sideRender();
   }
-  function sideToggle(v) { SIDE.open = v == null ? !SIDE.open : v; sideSave(); sideRender(true); if (SIDE.open) sideLoad(); else sideLines(); }
+  function sideToggle(v) { SIDE.open = v == null ? !SIDE.open : v; if (!SIDE.open) cerEnd(); sideSave(); sideRender(true); if (SIDE.open) sideLoad(); else sideLines(); }
+  /* ===== Cerradas: diario de operaciones cerradas (solo lectura) ===== */
+  var CER = { loaded: false, loading: false, uid: null, list: [], err: null, sel: null, shown: 40, f: { res: 'all', tipo: 'all', dir: 'all', act: '', per: 'all', d0: '', d1: '', sort: 'fecha' } };
+  function cerEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function cerSummarize(o) {
+    o.entries.sort(function (a, b) { return new Date(a.created_at) - new Date(b.created_at); });
+    var sm = 0, se = 0, su = 0, sv = 0, short = o.type === 'SHORT';
+    o.entries.forEach(function (x) {
+      var m = parseFloat(x.margin) || 0, e = parseFloat(x.executed) || 0, u = parseFloat(x.units) || 0, p = parseFloat(x.entry_price) || 0;
+      sm += m; se += e; su += u; sv += u * p;
+      x.ts = Math.floor(new Date(x.created_at).getTime() / 1000); x.px = p;
+    });
+    o.short = short; o.spot = o.kind === 'spot';
+    o.sumMargin = sm; o.units = su; o.pepp = su > 0 ? sv / su : 0; o.effLev = sm > 0 ? se / sm : o.leverage;
+    o.t0 = o.entries.length ? o.entries[0].ts : 0;
+    o.pnl = 0; o.closeTs = 0; var cp = 0, cu = 0;
+    o.tps.forEach(function (t) {
+      o.pnl += parseFloat(t.profit) || 0;
+      var ts = Math.floor(new Date(t.created_at).getTime() / 1000); if (ts > o.closeTs) o.closeTs = ts;
+      var uu = parseFloat(t.units_sold) || 0; cp += uu * (parseFloat(t.price) || 0); cu += uu;
+    });
+    o.closePrice = cu > 0 ? cp / cu : (o.tps.length ? parseFloat(o.tps[o.tps.length - 1].price) : 0);
+    o.liquidated = /liquid/i.test(o.notes);
+    o.pct = sm > 0 ? o.pnl / sm * 100 : null;
+    o.days = o.closeTs && o.t0 ? (o.closeTs - o.t0) / 86400 : 0;
+    o.src = o.spot ? 'binance' : 'bingx';          // por defecto, el exchange donde se operó
+  }
+  async function cerLoad(force) {
+    var uid = sessionUid();
+    if (CER.loading) return;
+    if (CER.loaded && CER.uid === uid && !force) return;
+    CER.loading = true; CER.err = null; sideRender(true);
+    try {
+      if (!uid) throw new Error('sin sesión');
+      var ops = await sbGet('operations?select=id,crypto,type,operation_type,leverage,created_at,notes,journal_notes&user_id=eq.' + encodeURIComponent(uid) + '&status=eq.closed&order=created_at.asc&limit=5000');
+      ops = (ops || []).filter(function (o) { return o.operation_type !== 'dca_operacional' && (o.notes || '').indexOf('[TEST]') < 0; });
+      var byId = {};
+      ops.forEach(function (o) { byId[o.id] = { id: o.id, crypto: (o.crypto || '').toUpperCase(), type: o.type, kind: o.operation_type, leverage: parseFloat(o.leverage) || 1, notes: o.notes || '', journal: o.journal_notes || '', entries: [], tps: [] }; });
+      var ids = ops.map(function (o) { return o.id; });
+      for (var i = 0; i < ids.length; i += 40) {
+        var part = ids.slice(i, i + 40), inl = '(' + part.join(',') + ')';
+        var r = await Promise.all([
+          sbGet('entries?select=operation_id,entry_price,margin,executed,units,created_at&operation_id=in.' + inl),
+          sbGet('take_profits?select=operation_id,price,profit,units_sold,executed,created_at&executed=eq.true&operation_id=in.' + inl)
+        ]);
+        (r[0] || []).forEach(function (x) { if (byId[x.operation_id]) byId[x.operation_id].entries.push(x); });
+        (r[1] || []).forEach(function (x) { if (byId[x.operation_id]) byId[x.operation_id].tps.push(x); });
+      }
+      var list = Object.keys(byId).map(function (k) { return byId[k]; }).filter(function (o) { return o.entries.length; });
+      list.forEach(cerSummarize);
+      CER.list = list.filter(function (o) { return o.closeTs; });
+      CER.loaded = true; CER.uid = uid;
+    } catch (e) { console.warn('[cerradas]', e); CER.err = String(e.message || e); CER.list = []; }
+    CER.loading = false; sideRender(true);
+  }
+  function cerFiltered() {
+    var f = CER.f, now = Date.now() / 1000, d0 = f.d0 ? new Date(f.d0 + 'T00:00:00').getTime() / 1000 : 0, d1 = f.d1 ? new Date(f.d1 + 'T23:59:59').getTime() / 1000 : 0;
+    var per = f.per === '7' ? now - 7 * 86400 : f.per === '30' ? now - 30 * 86400 : f.per === '90' ? now - 90 * 86400 : f.per === 'y' ? new Date(new Date().getFullYear(), 0, 1).getTime() / 1000 : 0;
+    var act = (f.act || '').trim().toUpperCase();
+    var l = CER.list.filter(function (o) {
+      if (f.res === 'win' && !(o.pnl > 0)) return false;
+      if (f.res === 'loss' && !(o.pnl < 0)) return false;
+      if (f.res === 'liq' && !o.liquidated) return false;
+      if (f.tipo === 'spot' && !o.spot) return false;
+      if (f.tipo === 'fut' && o.spot) return false;
+      if (f.dir === 'long' && o.short) return false;
+      if (f.dir === 'short' && !o.short) return false;
+      if (act && o.crypto.indexOf(act) < 0) return false;
+      if (per && o.closeTs < per) return false;
+      if (d0 && o.closeTs < d0) return false;
+      if (d1 && o.closeTs > d1) return false;
+      return true;
+    });
+    l.sort(function (a, b) { return f.sort === 'peor' ? a.pnl - b.pnl : f.sort === 'mejor' ? b.pnl - a.pnl : f.sort === 'dur' ? b.days - a.days : b.closeTs - a.closeTs; });
+    return l;
+  }
+  function cerDur(d) { return d >= 1 ? d.toFixed(d >= 10 ? 0 : 1) + ' d' : (d * 24 >= 1 ? Math.round(d * 24) + ' h' : Math.max(1, Math.round(d * 1440)) + ' min'); }
+  function cerHtml() {
+    var h = '';
+    if (CER.loading && !CER.loaded) return '<div class="ps">Cargando operaciones cerradas…</div>';
+    if (CER.err) return '<div class="ps">No se pudieron cargar las operaciones cerradas (' + cerEsc(CER.err) + ').</div><button class="cb" data-act="cerReload">Reintentar</button>';
+    if (!CER.list.length) return '<div class="ps">Esta cuenta no tiene operaciones cerradas.</div><button class="cb" data-act="cerReload">↻ Recargar</button>';
+    var f = CER.f, sel = function (id, val, opts) { return '<select id="' + id + '" style="background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.3rem;font-size:11.5px;">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === val ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
+    var inpS = 'background:#1a1d29;border:1px solid #3a3f52;color:#E8ECEF;border-radius:6px;padding:0.2rem 0.3rem;font-size:11.5px;';
+    h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
+      sel('cer-res', f.res, [['all', 'Todas'], ['win', 'Ganadas'], ['loss', 'Perdidas'], ['liq', 'Liquidadas']]) +
+      sel('cer-tipo', f.tipo, [['all', 'Spot y futuros'], ['spot', 'Spot'], ['fut', 'Futuros']]) +
+      sel('cer-dir', f.dir, [['all', 'Long y short'], ['long', 'Long'], ['short', 'Short']]) +
+      '<input id="cer-act" value="' + cerEsc(f.act) + '" placeholder="activo" style="width:70px;' + inpS + '">' +
+      sel('cer-per', f.per, [['all', 'Todo el historial'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30 días'], ['90', 'Últimos 90 días'], ['y', 'Este año']]) +
+      sel('cer-sort', f.sort, [['fecha', 'Más recientes'], ['peor', 'Peor resultado'], ['mejor', 'Mejor resultado'], ['dur', 'Más duración']]) +
+      '</div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;color:#A8B2C1;font-size:11px;">Desde <input id="cer-d0" type="date" value="' + f.d0 + '" style="width:118px;' + inpS + '"> hasta <input id="cer-d1" type="date" value="' + f.d1 + '" style="width:118px;' + inpS + '"><button class="cb" data-act="cerClear">Limpiar filtros</button></div>';
+    var l = cerFiltered(), wins = 0, tot = 0; l.forEach(function (o) { if (o.pnl > 0) wins++; tot += o.pnl; });
+    h += '<div class="ps" style="margin-bottom:6px;">' + l.length + ' operaciones' + (l.length ? ' · ' + Math.round(wins / l.length * 100) + ' % ganadas · <span class="' + (tot >= 0 ? 'pos' : 'neg') + '">' + fmtU(tot, true) + '</span>' : '') + ' <button class="cb" data-act="cerReload" title="Volver a cargar" style="float:right;">↻</button></div>';
+    h += '<div id="cer-list" style="max-height:34vh;overflow-y:auto;border:1px solid rgba(124,157,212,.15);border-radius:6px;"><table><tr><th>Cierre</th><th>Activo</th><th>Tipo</th><th>US$</th><th>%</th></tr>';
+    l.slice(0, CER.shown).forEach(function (o) {
+      var on = CER.sel && CER.sel.id === o.id;
+      h += '<tr data-act="cerSel" data-v="' + o.id + '" style="cursor:pointer;' + (on ? 'background:rgba(124,157,212,.18);' : '') + '" title="' + cerEsc(fmtD(o.t0 * 1000) + ' → ' + fmtD(o.closeTs * 1000) + ' · ' + cerDur(o.days)) + '"><td>' + fmtD(o.closeTs * 1000).slice(0, 5) + '</td><td>' + o.crypto + (o.liquidated ? ' ⚠' : '') + '</td><td>' + (o.spot ? 'Spot' : (o.short ? 'S ' : 'L ') + Math.round(o.leverage) + 'x') + '</td><td class="' + (o.pnl >= 0 ? 'pos' : 'neg') + '">' + fx2(o.pnl, 0) + '</td><td class="' + (o.pnl >= 0 ? 'pos' : 'neg') + '">' + (o.pct == null ? '—' : fx2(o.pct, 1)) + '</td></tr>';
+    });
+    h += '</table>' + (l.length > CER.shown ? '<div style="padding:6px;text-align:center;"><button class="cb" data-act="cerMore">Ver más (' + (l.length - CER.shown) + ')</button></div>' : '') + (!l.length ? '<div class="ps" style="padding:8px;">Ninguna operación con estos filtros.</div>' : '') + '</div>';
+    h += '<div class="ps" style="margin-top:4px;">↑ ↓ del teclado cambian de operación</div>';
+    var o = CER.sel;
+    if (o) {
+      h += '<div class="sec"><div class="pt">' + o.crypto + ' · ' + (o.spot ? 'SPOT' : (o.short ? 'SHORT' : 'LONG') + ' ' + o.leverage + 'x') + '</div>' +
+        '<div class="ps">' + fmtD(o.t0 * 1000) + ' → ' + fmtD(o.closeTs * 1000) + (o.liquidated ? ' · liquidada' : '') + '</div>' +
+        '<div class="big ' + (o.pnl >= 0 ? 'pos' : 'neg') + '">' + fmtU(o.pnl, true) + '</div>' +
+        '<div class="ps">' + (o.pct == null ? '' : fmtPct(o.pct, true) + ' sobre el margen invertido') + '</div>' +
+        kv('Duración', cerDur(o.days)) + kv('Entradas', o.entries.length) + kv('Margen total', fmtU(o.sumMargin)) +
+        kv('PEPP final', fmtP(o.pepp)) + kv('Precio de cierre', fmtP(o.closePrice));
+      h += '<div class="sh" style="margin-top:10px;">Velas del gráfico</div><div>' +
+        '<button class="cb' + (o.src === 'binance' ? ' on' : '') + '" data-act="cerSrc" data-v="binance" style="margin-right:0.35rem;">Binance</button><button class="cb' + (o.src === 'bingx' ? ' on' : '') + '" data-act="cerSrc" data-v="bingx">BingX</button></div>' +
+        '<div class="ps" style="margin-top:4px;">Por defecto, el exchange donde se operó (spot → Binance, futuros → BingX).</div>';
+      if (o.journal) h += '<div class="sh" style="margin-top:10px;">Notas del diario</div><div style="white-space:pre-wrap;color:#E8ECEF;">' + cerEsc(o.journal) + '</div>';
+      h += '</div>';
+    }
+    return h;
+  }
+  function cerWant(iv) {
+    if (!CER.sel || SIDE.tab !== 'cer') return undefined;
+    var step = STEP[iv] || 86400, need = Math.ceil((Date.now() / 1000 - CER.sel.t0) / step) + 300;
+    return Math.min(7500, need);
+  }
+  function cerRange(p, candles, chart) {            // devuelve true si colocó el gráfico sobre la operación
+    var o = CER.sel; if (!o || SIDE.tab !== 'cer' || o.crypto !== S.symbol) return false;
+    var idx = function (ts) { var lo = 0, hi = candles.length - 1, r = -1; while (lo <= hi) { var m = (lo + hi) >> 1; if (candles[m].time <= ts) { r = m; lo = m + 1; } else hi = m - 1; } return r; };
+    var i0 = idx(o.t0), i1 = idx(o.closeTs); if (i0 < 0 || i1 < 0) return false;
+    var pad = Math.max(25, Math.round((i1 - i0) * 0.6));
+    try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, i0 - pad), to: Math.min(candles.length + 5, i1 + pad) }); return true; } catch (e) { return false; }
+  }
+  function cerLinesPane(p, pl) {
+    var o = CER.sel; if (!o || o.crypto !== S.symbol) return;
+    o.entries.forEach(function (e, i) { pl(e.px, '#F4D896', o.entries.length > 1 ? 'Entrada ' + (i + 1) : 'Entrada', 2); });
+    pl(o.pepp, '#7C9DD4', 'PEPP', 0);
+    pl(o.closePrice, o.pnl >= 0 ? '#88D498' : '#E89BA5', 'Cierre', 0, 2);
+  }
+  function cerApply(o) {                              // selecciona una operación: activo, exchange de las velas y encuadre
+    CER.sel = o; FORCE_SRC = o.src; S.symbol = o.crypto; save(); setTitle(); OPS.at = 0; PEND = null; MEAS = null;
+    try { $('sym').value = S.symbol; } catch (e) {}
+    drLoad(); return Promise.all(PN.map(renderPane)).then(function () { sideRender(true); var r = document.querySelector('#cer-list tr[data-v="' + o.id + '"]'); if (r && r.scrollIntoView) r.scrollIntoView({ block: 'nearest' }); });
+  }
+  function cerEnd() {                                 // salir del modo cerradas: vuelve a las velas normales
+    var was = !!CER.sel || !!FORCE_SRC; CER.sel = null; FORCE_SRC = null;
+    if (was) { PN.forEach(renderPane); }
+  }
+  function cerStep(dir) {
+    var l = cerFiltered(); if (!l.length) return;
+    var i = CER.sel ? l.findIndex(function (x) { return x.id === CER.sel.id; }) : -1;
+    var j = i < 0 ? 0 : Math.max(0, Math.min(l.length - 1, i + dir)); cerApply(l[j]);
+  }
   function sideWire() {
     var el = $('side'), btn = $('sidebtn'); if (!el || !btn) return;
     btn.onclick = function () { sideToggle(); };
     el.addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-act]') : null; if (!b) return;
       var a = b.getAttribute('data-act'), v = b.getAttribute('data-v');
-      if (a === 'tab') { SIDE.tab = v; sideSave(); sideRender(true); }
+      if (a === 'tab') { if (SIDE.tab === 'cer' && v !== 'cer') cerEnd(); SIDE.tab = v; sideSave(); sideRender(true); if (v === 'cer') cerLoad(); else sideLoad(); }
+      else if (a === 'cerSel') { var oo = CER.list.filter(function (x) { return String(x.id) === v; })[0]; if (oo) cerApply(oo); }
+      else if (a === 'cerSrc') { if (CER.sel) { CER.sel.src = v; cerApply(CER.sel); } }
+      else if (a === 'cerMore') { CER.shown += 40; sideRender(true); }
+      else if (a === 'cerReload') { cerLoad(true); }
+      else if (a === 'cerClear') { CER.f = { res: 'all', tipo: 'all', dir: 'all', act: '', per: 'all', d0: '', d1: '', sort: CER.f.sort }; CER.shown = 40; sideRender(true); }
       else if (a === 'proj') { var n = parseFloat(v); if (SIDE.projLine && SIDE.proj === n) SIDE.projLine = false; else { SIDE.proj = n; SIDE.projLine = true; } sideRender(true); }
       else if (a === 'resetTP') { sideInitTP(sideOp()); sideRender(true); }
       else if (a === 'planAdd') { if (_plan.entries.length < 12) _plan.entries.push({ price: '', margin: '' }); planSave(); sideRender(true); }
@@ -801,8 +959,14 @@
       } else if ((m = id.match(/^mytp-(p|pct)-(\d)$/))) { SIDE.myTP[+m[2]][m[1]] = t.value; sideLines(); runMyTP(); runCalc(); }
       else if (id.indexOf('calc-') === 0) { SIDE.dca[id] = t.value; runCalc(); }
     };
+    document.addEventListener('keydown', function (e) {
+      if (!SIDE.open || SIDE.tab !== 'cer' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      var ae = document.activeElement; if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) return;
+      e.preventDefault(); cerStep(e.key === 'ArrowDown' ? 1 : -1);
+    });
     el.addEventListener('input', onEdit);
     el.addEventListener('change', function (e) {
+      if (e.target.id && e.target.id.indexOf('cer-') === 0) { var k = e.target.id.slice(4); CER.f[k] = e.target.value; CER.shown = 40; sideRender(true); return; }
       if (e.target.id === 'op-sel') { SIDE.sel = e.target.value; sideInitTP(sideOp()); sideRender(true); }
       else onEdit(e);
     });
@@ -1920,7 +2084,7 @@
     destroyPane(p);
     p.cv.innerHTML = '<div class="msg">Cargando ' + S.symbol + ' ' + ivLabel(cfg.iv) + '…</div>';
     var res = null;
-    try { res = await loadCandles(S.symbol, cfg.iv); } catch (e) { res = null; }
+    try { res = await loadCandles(S.symbol, cfg.iv, cerWant(cfg.iv)); } catch (e) { res = null; }
     if (tok !== p.token) return;       // llegó una petición más nueva
     if (!res || !res.candles || !res.candles.length) { p.cv.innerHTML = '<div class="msg">No se encontraron datos para ' + S.symbol + ' (' + ivLabel(cfg.iv) + ')</div>'; return; }
     var candles = res.candles; p.candles = candles; p.src = res.src;
@@ -1988,7 +2152,8 @@
     if (oscAllowed(p.idx)) { try { oscAttach(p, chart, series, cfg); } catch (e) { console.warn('osc', e); } }
     (function () {
       var n = candles.length, nb = Math.max(60, Math.min(220, Math.round(p.cv.clientWidth / 7)));
-      if (n > nb) { try { chart.timeScale().setVisibleLogicalRange({ from: n - nb, to: n - 1 + (cfg.fibo ? 14 : 8) }); } catch (e) { chart.timeScale().fitContent(); } }
+      if (cerRange(p, candles, chart)) { /* encuadrado sobre la operación cerrada */ }
+      else if (n > nb) { try { chart.timeScale().setVisibleLogicalRange({ from: n - nb, to: n - 1 + (cfg.fibo ? 14 : 8) }); } catch (e) { chart.timeScale().fitContent(); } }
       else chart.timeScale().fitContent();
     })();
     if (cfg.fibo) { try { chart.timeScale().applyOptions({ rightOffset: 14 }); } catch (e) {} }
@@ -2116,7 +2281,7 @@
       var v = inp.value.trim().toUpperCase().replace(/[-_ ]?USDT$/, '').replace(/[^A-Z0-9]/g, '');
       if (!v) { inp.value = S.symbol; return; }
       inp.value = v;
-      if (v !== S.symbol) { S.symbol = v; save(); setTitle(); OPS.at = 0; PEND = null; MEAS = null; drLoad(); PN.forEach(renderPane); try { sideLoad(); } catch (e) {} }
+      if (v !== S.symbol) { if (CER.sel && CER.sel.crypto !== v) { CER.sel = null; FORCE_SRC = null; } S.symbol = v; save(); setTitle(); OPS.at = 0; PEND = null; MEAS = null; drLoad(); PN.forEach(renderPane); try { sideLoad(); } catch (e) {} }
     }
     inp.onchange = applySym;
     inp.onkeydown = function (e) { if (e.key === 'Enter') { applySym(); inp.blur(); } };
