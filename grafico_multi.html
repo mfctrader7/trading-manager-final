@@ -731,7 +731,7 @@
     p.sideLines = [];
     if (!SIDE.open || !p.series) return;
     var pl = function (price, color, title, style, w) { if (price && isFinite(price) && price > 0) p.sideLines.push(p.series.createPriceLine({ price: price, color: color, lineWidth: w || 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
-    if (SIDE.tab === 'cer') { cerLinesPane(p, pl); return; }
+    if (SIDE.tab === 'cer') { cerLinesPane(p); return; }
     if (SIDE.tab === 'calc') {
       var M = _planRes; if (!M || !M.r) return; var r = M.r;
       r.entries.forEach(function (e, i) { pl(e.price, '#F4D896', i ? 'DCA' + (i + 1) : 'Entrada', 2); });
@@ -906,11 +906,51 @@
     var pad = Math.max(25, Math.round((i1 - i0) * 0.6));
     try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, i0 - pad), to: Math.min(candles.length + 5, i1 + pad) }); return true; } catch (e) { return false; }
   }
-  function cerLinesPane(p, pl) {
+  function cerLinesPane(p) {                         // solo etiquetas en el eje de precios; el trazo lo dibuja cerOverlay (de la entrada al cierre)
     var o = CER.sel; if (!o || o.crypto !== S.symbol) return;
-    o.entries.forEach(function (e, i) { pl(e.px, '#F4D896', o.entries.length > 1 ? 'Entrada ' + (i + 1) : 'Entrada', 2); });
-    pl(o.pepp, '#7C9DD4', 'PEPP', 0);
-    pl(o.closePrice, o.pnl >= 0 ? '#88D498' : '#E89BA5', 'Cierre', 0, 2);
+    var pl = function (price, color, title) { if (price && isFinite(price) && price > 0) p.sideLines.push(p.series.createPriceLine({ price: price, color: color, lineWidth: 1, lineStyle: 2, lineVisible: false, axisLabelVisible: true, title: title })); };
+    o.entries.forEach(function (e, i) { pl(e.px, '#F4D896', o.entries.length > 1 ? 'Entrada ' + (i + 1) : 'Entrada'); });
+    pl(o.pepp, '#7C9DD4', 'PEPP');
+    pl(o.closePrice, o.pnl >= 0 ? '#88D498' : '#F4A9A8', 'Cierre');
+  }
+  function cerOverlay(p, ctx, W, H, tag) {            // rango de la operación: entrada → cierre, con marcas de momento
+    var o = CER.sel; if (!o || SIDE.tab !== 'cer' || o.crypto !== S.symbol || !p.candles || !p.candles.length) return;
+    var win = o.pnl >= 0, col = win ? '#88D498' : '#F4A9A8', first = o.entries[0], pt = function (t, pr) { return ptToXY(p, { t: t, p: pr }); };
+    var a = pt(o.t0, first.px), b = pt(o.closeTs, o.closePrice); if (!a || !b) return;
+    if ((a.x < 0 && b.x < 0) || (a.x > W && b.x > W)) return;
+    // caja sombreada + diagonal (como la herramienta de rango)
+    ctx.globalAlpha = 0.14; ctx.fillStyle = col; ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); ctx.globalAlpha = 1;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    // verticales del momento de entrada y de salida, con fecha
+    var z2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var vline = function (x, t, c, label, ty) {
+      ty = ty || 4;
+      if (x < -2 || x > W + 2) return;
+      ctx.strokeStyle = c; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      var d = new Date(t * 1000), txt = label + ' ' + z2(d.getUTCDate()) + '/' + z2(d.getUTCMonth() + 1) + ' ' + z2(d.getUTCHours()) + ':' + z2(d.getUTCMinutes());
+      ctx.font = '11px sans-serif'; var tw = ctx.measureText(txt).width + 8, lx = Math.max(2, Math.min(W - tw - 2, x - tw / 2));
+      ctx.globalAlpha = 0.9; ctx.fillStyle = '#1a1d29'; ctx.fillRect(lx, ty, tw, 18); ctx.globalAlpha = 1;
+      ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.strokeRect(lx, ty, tw, 18); ctx.fillStyle = c; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx + 4, ty + 9);
+    };
+    vline(a.x, o.t0, '#F4D896', 'Entrada'); vline(b.x, o.closeTs, col, 'Salida', Math.abs(b.x - a.x) < 190 ? 26 : 4);   // si están muy juntas, la de salida baja un renglón
+    // tramos horizontales: cada entrada y el PEPP, de su momento al cierre; el precio de salida se prolonga a la derecha para ver qué hizo el mercado después
+    var seg = function (x1, x2, y, c, w, dash) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]); };
+    var yP = p.series.priceToCoordinate(o.pepp); if (yP != null) seg(a.x, b.x, yP, '#7C9DD4', 1.5);
+    o.entries.forEach(function (e, i) {
+      var q = pt(e.ts, e.px); if (!q) return;
+      seg(q.x, b.x, q.y, '#F4D896', 1.5, [6, 4]);
+      ctx.fillStyle = '#F4D896'; ctx.beginPath();                      // flecha de entrada: hacia arriba (compra) o hacia abajo (short)
+      if (o.short) { ctx.moveTo(q.x, q.y + 2); ctx.lineTo(q.x - 6, q.y - 9); ctx.lineTo(q.x + 6, q.y - 9); } else { ctx.moveTo(q.x, q.y - 2); ctx.lineTo(q.x - 6, q.y + 9); ctx.lineTo(q.x + 6, q.y + 9); }
+      ctx.closePath(); ctx.fill();
+      if (o.entries.length > 1) { ctx.font = '10px sans-serif'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), q.x - 3, q.y + (o.short ? -17 : 17)); }
+    });
+    seg(b.x, Math.max(b.x + 40, Math.min(W, b.x + 400)), b.y, col, 1.5, [2, 3]);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, 6.2832); ctx.fill(); ctx.strokeStyle = '#1a1d29'; ctx.lineWidth = 1.5; ctx.stroke();
+    // resultado, igual que la herramienta de rango
+    var bars = Math.round(Math.abs(tToIdx(p, o.closeTs) - tToIdx(p, o.t0)));
+    var txt = fmtU(o.pnl, true) + (o.pct == null ? '' : ' (' + fmtPct(o.pct, true) + ')') + ' · ' + bars + ' velas · ' + fmtDur(o.closeTs - o.t0);
+    ctx.font = '11px sans-serif'; var tw2 = ctx.measureText(txt).width + 8;
+    tag(txt, Math.max(2, Math.min(W - tw2 - 2, b.x + 10)), b.y + (b.y <= a.y ? -18 : 18), col);
   }
   function cerApply(o) {                              // selecciona una operación: activo, exchange de las velas y encuadre
     CER.sel = o; FORCE_SRC = o.src; S.symbol = o.crypto; save(); setTitle(); OPS.at = 0; PEND = null; MEAS = null;
@@ -1139,6 +1179,7 @@
         DR.forEach(function (d) { if (d.t === 'r') range(d.a, d.b); });
         if (PEND && PEND.pane === p && PEND.kind === 'r' && PEND.cur) range(PEND.a, PEND.cur);
         if (MEAS && MEAS.pane === p && MEAS.b) range(MEAS.a, MEAS.b);
+        try { cerOverlay(p, ctx, W, scope.mediaSize.height, tag); } catch (e) {}
       });
     } };
     var view = { zOrder: function () { return 'top'; }, renderer: function () { return renderer; } };
